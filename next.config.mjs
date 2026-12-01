@@ -5,7 +5,7 @@ const nextConfig = {
   distDir: process.env.NEXT_DIST_DIR || '.next',
   images: { remotePatterns: [{ protocol: 'https', hostname: '*.supabase.co' }] },
 
-  allowedDevOrigins: ["192.168.100.214", "127.0.0.1", "localhost"],
+  allowedDevOrigins: ["192.168.100.214", "192.168.1.135", "192.168.*.*", "127.0.0.1", "localhost"],
 };
 
 export default nextConfig;

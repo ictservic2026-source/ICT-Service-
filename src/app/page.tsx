@@ -4,20 +4,22 @@ import { PublicShell } from '@/components/layout/PublicShell';
 import { TrackLookup } from '@/components/portal/TrackLookup';
 import { RequestForm } from '@/components/request/RequestForm';
 import { ICT_CONTACT } from '@/lib/constants';
+import { AFTER_SUBMIT_STEPS as STEPS } from '@/components/request/steps';
+import { DeviceSwitch } from '@/components/mobile/DeviceSwitch';
+import { MobileHome } from '@/components/mobile/MobileHome';
 
-/** ขั้นตอนหลังแจ้งปัญหา (OPEN → หัวหน้าอนุมัติ → ทีม ICT → ปิดงาน → แบบประเมิน) */
-const STEPS = [
-  { title: 'หัวหน้างานอนุมัติ', desc: 'ผ่านลิงก์ที่ส่งไปทางอีเมล' },
-  { title: 'ทีม ICT รับงานและดำเนินการ', desc: 'เช็กความคืบหน้าได้จากกล่องด้านบน' },
-  { title: 'ปิดงานและประเมิน', desc: 'ลิงก์ประเมินส่งไปที่อีเมลของคุณ' },
-];
 
 /**
  * หน้าแรกสาธารณะ — เปิดมาเจอฟอร์มแจ้งปัญหาทันที (ไม่ต้องเข้าสู่ระบบ)
  * จอคอม (กว้าง ≥1024 สูง ≥640) พอดีหนึ่งจอ ไม่ต้องเลื่อน (PublicShell fit) · มือถือ/จอเตี้ยเลื่อนได้ตามปกติ
+ * มือถือ (กว้าง ≤767px) ใช้ MobileHome แยกต่างหาก — หน้าคอมด้านล่างเหมือนเดิม
  * ไม่แสดงประวัติงาน: ดูสถานะได้ด้วยเลขที่งาน + อีเมลที่ใช้แจ้งเท่านั้น · "/request" ใช้หน้านี้หน้าเดียวกัน
  */
 export default function HomePage() {
+  return <DeviceSwitch mobile={<MobileHome />} desktop={<DesktopHome />} />;
+}
+
+function DesktopHome() {
   return (
     <PublicShell
       fit

@@ -19,31 +19,31 @@ import type { AutomationReceipt, JobCategory, NewTicketInput, Ticket } from '@/t
  * ไม่จำงานไว้ในเบราว์เซอร์ — ผู้แจ้งดูสถานะได้ด้วยเลขที่งาน + อีเมลเท่านั้น
  */
 
-const EMPTY: NewTicketInput = {
+export const EMPTY: NewTicketInput = {
   job_category: null, requester_name: '', department: '', location: '', required_date: '', asset_id: '',
   issue_detail: '', requester_email: '', manager_email: '',
 };
 
-const CAT_ICON: Record<JobCategory, typeof Monitor> = {
+export const CAT_ICON: Record<JobCategory, typeof Monitor> = {
   Computer: Monitor, Hardware: Printer, Accessary: Mouse, Software: Laptop,
   Network: Wifi, 'Cross Dept.': Users, Other: HelpCircle,
 };
 /** ชื่อสั้นบนปุ่มหัวข้อ (ชื่อเต็ม + ตัวอย่างอาการแสดงใต้แถวปุ่มเมื่อเลือก) */
-const CAT_SHORT: Record<JobCategory, string> = {
+export const CAT_SHORT: Record<JobCategory, string> = {
   Computer: 'คอมพิวเตอร์', Hardware: 'ปริ้นเตอร์', Accessary: 'อุปกรณ์เสริม', Software: 'โปรแกรม/ERP',
   Network: 'เน็ต/Wi-Fi', 'Cross Dept.': 'งานข้ามแผนก', Other: 'อื่นๆ',
 };
 /** หัวข้อที่ผู้แจ้งเลือกได้ — ไม่มี "งานข้ามแผนก" (ICO ยังจัดเป็นประเภทนี้ได้ในหน้าเจ้าหน้าที่) */
-const FORM_CATEGORIES = REQUEST_CATEGORIES.filter((c) => c.value !== 'Cross Dept.');
+export const FORM_CATEGORIES = REQUEST_CATEGORIES.filter((c) => c.value !== 'Cross Dept.');
 
-const isoDate = (add = 0) => {
+export const isoDate = (add = 0) => {
   const d = new Date();
   d.setDate(d.getDate() + add);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-const MAX_FILES = 10;
+export const MAX_FILES = 10;
 
-type Done = { ticket: Ticket; receipt: AutomationReceipt | null };
+export type Done = { ticket: Ticket; receipt: AutomationReceipt | null };
 
 /** หัวข้อของแต่ละส่วน มีเลขลำดับเพราะเป็นขั้นตอนกรอกจริง 1 → 2 → 3 */
 function Step({ n, children, done }: { n: number; children: React.ReactNode; done?: boolean }) {
@@ -56,10 +56,13 @@ function Step({ n, children, done }: { n: number; children: React.ReactNode; don
   );
 }
 
-export function RequestForm() {
+/**
+ * ตรรกะฟอร์มแจ้งปัญหา (state + ตรวจข้อมูล + ส่ง) — ใช้ร่วมกันทั้งหน้าคอม (RequestForm) และมือถือ (MobileRequestForm)
+ * แก้กติกาที่นี่ที่เดียว มีผลทั้ง 2 หน้า
+ */
+export function useRequestForm() {
   const svc = useServices();
   const toast = useToast();
-  const fileRef = useRef<HTMLInputElement>(null);
   const [f, setF] = useState<NewTicketInput>(EMPTY);
   const [errs, setErrs] = useState<Partial<Record<RequestField, string>>>({});
   const [files, setFiles] = useState<File[]>([]);
@@ -87,19 +90,22 @@ export function RequestForm() {
       if (!next.some((x) => x.name === file.name && x.size === file.size)) next.push(file);
     }
     setFiles(next);
-    if (fileRef.current) fileRef.current.value = '';
   }
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
+  /** onInvalid: หน้าที่เรียกจัดการเองว่าจะพาไปช่องที่ผิดอย่างไร (มือถือ = ย้อนไปขั้นที่มีช่องผิด) */
+  async function submit(e?: React.FormEvent, onInvalid?: (keys: RequestField[]) => void) {
+    e?.preventDefault();
     if (!svc) return;
     const v = validateRequest(f);
     setErrs(v);
     const keys = Object.keys(v) as RequestField[];
     if (keys.length) {
       toast.error(`ยังกรอกไม่ครบ ${keys.length} ช่อง`);
-      const first = keys[0] === 'job_category' ? 'cat-group' : keys[0];
-      setTimeout(() => document.getElementById(first)?.focus(), 0);
+      if (onInvalid) onInvalid(keys);
+      else {
+        const first = keys[0] === 'job_category' ? 'cat-group' : keys[0];
+        setTimeout(() => document.getElementById(first)?.focus(), 0);
+      }
       return;
     }
     try {
@@ -115,24 +121,33 @@ export function RequestForm() {
     }
   }
 
+  /** แจ้งเรื่องใหม่: เก็บชื่อ แผนก และอีเมลไว้ ไม่ต้องพิมพ์ซ้ำ */
+  function startNew() {
+    setDone(null);
+    setF({ ...EMPTY, requester_name: f.requester_name, department: f.department, requester_email: f.requester_email, manager_email: f.manager_email });
+    setFiles([]); setErrs({});
+  }
+
+  return { svc, f, set, errs, setErrs, files, setFiles, busy, done, filled, required, s2done, s3done, cat, pickFiles, submit, startNew };
+}
+
+export function RequestForm() {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const { svc, f, set, errs, files, setFiles, busy, done, filled, required, s2done, s3done, cat, pickFiles, submit, startNew } = useRequestForm();
+
   if (done) {
     return (
       <RequestSuccess
         done={done}
         mock={svc?.source === 'mock'}
         manual={svc?.source !== 'mock' && svc?.automation.mode === 'mock'}
-        onNew={() => {
-          // เก็บชื่อ แผนก และอีเมลไว้ ไม่ต้องพิมพ์ซ้ำเมื่อแจ้งเรื่องถัดไป
-          setDone(null);
-          setF({ ...EMPTY, requester_name: f.requester_name, department: f.department, requester_email: f.requester_email, manager_email: f.manager_email });
-          setFiles([]); setErrs({});
-        }}
+        onNew={startNew}
       />
     );
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-3.5 [&_input:not([type=file])]:h-10! [&_select]:h-10!" data-testid="request-form">
+    <form onSubmit={(e) => submit(e)} noValidate className="flex flex-col gap-3.5 [&_input:not([type=file])]:h-10! [&_select]:h-10!" data-testid="request-form">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4">
         <h1 className="text-xl font-bold text-ink">แจ้งปัญหาการใช้งาน IT</h1>
         <p className="text-[13px] text-sub">ไม่ต้องเข้าสู่ระบบ กรอก 3 ส่วนแล้วกดส่ง</p>
@@ -208,7 +223,7 @@ export function RequestForm() {
       </fieldset>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-line pt-3.5">
-        <input ref={fileRef} type="file" multiple hidden accept={ALLOWED_UPLOAD_EXT.map((x) => '.' + x).join(',')} onChange={(e) => pickFiles(e.target.files)} data-testid="file-attach" />
+        <input ref={fileRef} type="file" multiple hidden accept={ALLOWED_UPLOAD_EXT.map((x) => '.' + x).join(',')} onChange={(e) => { pickFiles(e.target.files); e.target.value = ''; }} data-testid="file-attach" />
         {files.length === 0 ? (
           <button type="button" onClick={() => fileRef.current?.click()}
             className="flex h-10 items-center gap-2 rounded-xl border-[1.5px] border-dashed border-line-strong px-3.5 text-sm font-medium text-brand-d transition hover:border-brand hover:bg-brand-pale">
@@ -241,7 +256,7 @@ export function RequestForm() {
   );
 }
 
-function RequestSuccess({ done, onNew, mock, manual }: { done: Done; onNew: () => void; mock: boolean; manual: boolean }) {
+export function RequestSuccess({ done, onNew, mock, manual }: { done: Done; onNew: () => void; mock: boolean; manual: boolean }) {
   const toast = useToast();
   const { ticket, receipt } = done;
   const approve = receipt?.messages.find((m) => m.kind === 'APPROVAL_EMAIL')?.links?.[0]?.href;
