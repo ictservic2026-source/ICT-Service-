@@ -1,0 +1,456 @@
+{
+  "name": "ICT · LINE Bot (ICO / ITL / IT MGR)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ict-line-bot",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "id": "f61b2bcf-464f-4f81-866f-2046abb13611",
+      "name": "LINE (ผ่าน Vercel)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1200,
+        300
+      ],
+      "webhookId": "cf1ccbfb-2edb-4e28-9bdf-63d7bb3019ef",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "ICT Bot Secret"
+        }
+      },
+      "notes": "รับ event จาก Vercel /api/line/webhook (ตรวจลายเซ็น LINE แล้ว) · Header Auth: x-ict-bot-secret",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// LINE ส่งได้หลาย event ต่อครั้ง → แยกเป็นทีละ item\nconst out = [];\nfor (const item of $input.all()) {\n  const body = item.json.body ?? item.json;\n  for (const event of body.events ?? []) out.push({ json: { event } });\n}\nreturn out;"
+      },
+      "id": "71e2d9d9-65e4-431c-8b63-a2168b19722e",
+      "name": "แยก event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -960,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ict-service.vercel.app/api/bot",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: 'event', event: $json.event }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "574036a7-0c5d-466a-984f-f6c631c2dfb1",
+      "name": "ICT API · event",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -720,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "ICT Bot Secret"
+        }
+      },
+      "notes": "ตรรกะบอตทั้งหมดอยู่ที่เว็บ (src/lib/bot/core.ts) — n8n แค่ส่งต่อ",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0b49222f-8b6b-492c-a957-f2c921a817b6",
+              "leftValue": "={{ $json.needs_ai === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "473b5481-eb64-44f3-9f7b-38e905306fb3",
+      "name": "ต้องให้ Gemini ตีความ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ system_instruction: { parts: [{ text: $json.ai.system }] }, contents: [{ role: 'user', parts: [{ text: $json.ai.text }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: $json.ai.schema } }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "7572ab2f-a869-43dc-9268-f6d35305e40c",
+      "name": "Gemini ตีความ",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -240,
+        160
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Gemini API"
+        }
+      },
+      "notes": "Credential: Header Auth ชื่อ x-goog-api-key ค่า = API key จาก Google AI Studio",
+      "notesInFlow": true,
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "jsCode": "// แปลงคำตอบ Gemini เป็น intent — อ่านไม่ได้ก็ตอบสุภาพแทน (ไม่ทำรายการใดๆ)\nreturn $input.all().map((item, i) => {\n  // จับคู่กับ event ต้นทางด้วย paired item (มีบาง event เท่านั้นที่มาถึง Gemini)\n  const ev = $('ICT API · event').itemMatching(i)?.json ?? {};\n  let intent = { action: 'answer', answer: 'ขออภัยครับ ตอนนี้ตีความข้อความไม่ได้ ลองพิมพ์ \"งานของฉัน\" หรือ \"ช่วยเหลือ\"' };\n  try {\n    const t = item.json.candidates?.[0]?.content?.parts?.[0]?.text;\n    if (t) intent = JSON.parse(t);\n  } catch (e) { /* ใช้ค่าเริ่มต้น */ }\n  return { json: { line_user_id: ev.line_user_id, reply_token: ev.reply_token, intent } };\n});"
+      },
+      "id": "f7cee0ca-7976-4096-b9ae-b97577f85c35",
+      "name": "อ่านผล Gemini",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ict-service.vercel.app/api/bot",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: 'intent', line_user_id: $json.line_user_id, reply_token: $json.reply_token, intent: $json.intent }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "c4a69277-4578-48e1-b240-178ba3bd1cc5",
+      "name": "ICT API · intent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        160
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "ICT Bot Secret"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ตอบเฉพาะ item ที่มีข้อความ + reply token (LINE รับได้สูงสุด 5 ข้อความต่อครั้ง)\nreturn $input.all()\n  .filter((i) => i.json.reply_token && Array.isArray(i.json.messages) && i.json.messages.length)\n  .map((i) => ({ json: { replyToken: i.json.reply_token, messages: i.json.messages.slice(0, 5) } }));"
+      },
+      "id": "0b5b4e02-3dee-400a-b6a5-66e12be05428",
+      "name": "เตรียมตอบกลับ",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.line.me/v2/bot/message/reply",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ replyToken: $json.replyToken, messages: $json.messages }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "02e2554f-b6a3-4433-9e47-cad509ada2b6",
+      "name": "ตอบกลับ LINE",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "LINE Messaging API"
+        }
+      },
+      "notes": "Credential เดียวกับ flow แจ้งงาน: Authorization = Bearer <Channel access token>",
+      "notesInFlow": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 8 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "3941f98a-a4c9-4ff7-bb7e-15f3ea1e9473",
+      "name": "สรุปตอนเช้า (ตั้งเวลา)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1200,
+        620
+      ],
+      "disabled": true,
+      "notes": "ปิดไว้ก่อน — ค่อยกำหนดเวลา (ตอนนี้ 08:30 จ.–ศ. ตามเขตเวลาของ n8n) แล้วเปิดใช้",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ict-service.vercel.app/api/bot",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: 'digest' }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "e02ef2fb-06df-4b0d-a775-e93d31b30bd1",
+      "name": "ICT API · digest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -960,
+        620
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "ICT Bot Secret"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ส่งเฉพาะคนที่มีงานค้าง (API กรองให้แล้ว)\nreturn ($input.first().json.items ?? []).map((x) => ({ json: x }));"
+      },
+      "id": "1dd3c875-2c63-44c0-9fa4-cec00a91563b",
+      "name": "แยกรายคน",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.line.me/v2/bot/message/push",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ to: $json.to, messages: $json.messages }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "d9abc494-3df6-44a7-a0f8-742d2a45a674",
+      "name": "ส่งสรุป (push)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -480,
+        620
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "LINE Messaging API"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "LINE (ผ่าน Vercel)": {
+      "main": [
+        [
+          {
+            "node": "แยก event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "แยก event": {
+      "main": [
+        [
+          {
+            "node": "ICT API · event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ICT API · event": {
+      "main": [
+        [
+          {
+            "node": "ต้องให้ Gemini ตีความ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ต้องให้ Gemini ตีความ?": {
+      "main": [
+        [
+          {
+            "node": "Gemini ตีความ",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "เตรียมตอบกลับ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini ตีความ": {
+      "main": [
+        [
+          {
+            "node": "อ่านผล Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "อ่านผล Gemini": {
+      "main": [
+        [
+          {
+            "node": "ICT API · intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ICT API · intent": {
+      "main": [
+        [
+          {
+            "node": "เตรียมตอบกลับ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "เตรียมตอบกลับ": {
+      "main": [
+        [
+          {
+            "node": "ตอบกลับ LINE",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "สรุปตอนเช้า (ตั้งเวลา)": {
+      "main": [
+        [
+          {
+            "node": "ICT API · digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ICT API · digest": {
+      "main": [
+        [
+          {
+            "node": "แยกรายคน",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "แยกรายคน": {
+      "main": [
+        [
+          {
+            "node": "ส่งสรุป (push)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Bangkok"
+  },
+  "tags": []
+}

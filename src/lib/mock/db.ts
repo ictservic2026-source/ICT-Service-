@@ -21,6 +21,7 @@ export function newTicketRecord(
     asset_id: input.asset_id ?? null, issue_detail: input.issue_detail, requester_email: input.requester_email,
     manager_email: input.manager_email, issue_img_url: input.issue_img_url?.length ? input.issue_img_url : null,
     attachment_url: input.attachment_url?.length ? input.attachment_url : null, status: 'OPEN',
+    job_category: input.job_category ?? null,
     mgr_name: null, mgr_signature_url: null, mgr_status: null, mgr_comment: null, mgr_approved_at: null,
     ico_name: null, ico_comment: null, ico_assigned_at: null, ico_sig_url: null, ico_received_at: null, ico_submitted_at: null,
     itl_name: null, itl_comment: null, itl_status: null, itl_sig_url: null, itl_approved_at: null,

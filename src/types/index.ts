@@ -4,7 +4,7 @@
     comment_reads, profiles) — ดู docs/INVENTORY.md
    ════════════════════════════════════════════════════════════════ */
 
-export type Role = 'ICO' | 'ITL' | 'ITM';
+export type Role = 'ICO' | 'ITL' | 'ITM' | 'ADMIN';
 
 /** tickets.status — ค่าที่ระบบเดิมเขียนลง DB จริง (+ MGR_WAIT ที่โค้ดเดิมเช็คไว้แบบ defensive) */
 export type TicketStatus =
@@ -20,7 +20,7 @@ export type TicketStatus =
 
 export type Priority = 'NORMAL' | 'URGENT';
 export type WorkOwner = 'ICO' | 'ITL';
-export type JobCategory = 'Hardware' | 'Software' | 'Network' | 'Other';
+export type JobCategory = 'Hardware' | 'Computer' | 'Accessary' | 'Software' | 'Network' | 'Cross Dept.' | 'Other';
 
 export type LogStep =
   | 'MANAGER_APPROVE'
@@ -87,9 +87,14 @@ export interface Ticket {
   itm_name: string | null;
   itm_comment: string | null;
   itm_approved_at: string | null;
+  /** ลายเซ็น IT Manager ตอนอนุมัติ (migration 010) */
+  itm_sig_url?: string | null;
 
   closed_at: string | null;
   survey_score: number | null;
+
+  /** หัวข้อที่ผู้แจ้งเลือกตอนแจ้งงาน (migration 008) — ICO แก้ได้ภายหลังที่ ticket_services.job_category */
+  job_category?: JobCategory | null;
 
   /** Secure random tokens สำหรับลิงก์สาธารณะ (RECOMMENDATION — ดู docs/RECOMMENDATIONS.md ข้อ R1) */
   approve_token?: string | null;
@@ -110,7 +115,11 @@ export interface TicketService {
   inspection_detail: string | null;
   action_detail: string | null;
   spare_parts_detail: string | null;
+  /** ค่าใช้จ่ายจริง (บาท) — ยอดที่ Dashboard / รายงานรวม */
   repair_cost: number | null;
+  /** ค่าใช้จ่ายประมาณการ ต่ำสุด–สูงสุด (migration 006) — ใช้ประกอบการอนุมัติ ไม่นับในยอดรวม */
+  cost_estimate_min?: number | null;
+  cost_estimate_max?: number | null;
   finish_date: string | null;
   recommendations: string | null;
   additional_notes: string | null;
@@ -187,6 +196,8 @@ export interface Profile {
 }
 
 export interface NewTicketInput {
+  /** หัวข้อที่ผู้แจ้งเลือกเอง (การ์ดหน้าแรกของฟอร์ม) */
+  job_category?: JobCategory | null;
   requester_name: string;
   department: string;
   location: string;

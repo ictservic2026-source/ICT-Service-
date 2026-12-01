@@ -1,86 +1,73 @@
 import Link from 'next/link';
-import { ArrowRight, LogIn, Plus, Search } from 'lucide-react';
+import { LogIn, Phone, Search } from 'lucide-react';
 import { PublicShell } from '@/components/layout/PublicShell';
 import { TrackLookup } from '@/components/portal/TrackLookup';
+import { RequestForm } from '@/components/request/RequestForm';
+import { ICT_CONTACT } from '@/lib/constants';
 
-/** ขั้นตอนหลังแจ้งปัญหา (ตาม workflow: OPEN → หัวหน้าอนุมัติ → ICO/ITL/ITM → DONE → แบบประเมิน) */
+/** ขั้นตอนหลังแจ้งปัญหา (OPEN → หัวหน้าอนุมัติ → ทีม ICT → ปิดงาน → แบบประเมิน) */
 const STEPS = [
-  { title: 'แจ้งปัญหา', desc: 'ได้เลขที่งานและลิงก์ติดตามทันที' },
-  { title: 'หัวหน้างานอนุมัติ', desc: 'ผ่านลิงก์อนุมัติ' },
-  { title: 'ทีม ICT ดำเนินการ', desc: 'ICO → ITL → IT Manager' },
-  { title: 'ประเมินความพึงพอใจ', desc: 'หลังปิดงาน' },
+  { title: 'หัวหน้างานอนุมัติ', desc: 'ผ่านลิงก์ที่ส่งไปทางอีเมล' },
+  { title: 'ทีม ICT รับงานและดำเนินการ', desc: 'เช็กความคืบหน้าได้จากกล่องด้านบน' },
+  { title: 'ปิดงานและประเมิน', desc: 'ลิงก์ประเมินส่งไปที่อีเมลของคุณ' },
 ];
 
-/** หน้าแรกสาธารณะ — ผู้แจ้งเลือก "แจ้งปัญหาใหม่" หรืออ่านวิธีติดตามงาน; เจ้าหน้าที่เข้าสู่ระบบจากมุมขวาบน */
+/**
+ * หน้าแรกสาธารณะ — เปิดมาเจอฟอร์มแจ้งปัญหาทันที (ไม่ต้องเข้าสู่ระบบ)
+ * จอคอม (กว้าง ≥1024 สูง ≥640) พอดีหนึ่งจอ ไม่ต้องเลื่อน (PublicShell fit) · มือถือ/จอเตี้ยเลื่อนได้ตามปกติ
+ * ไม่แสดงประวัติงาน: ดูสถานะได้ด้วยเลขที่งาน + อีเมลที่ใช้แจ้งเท่านั้น · "/request" ใช้หน้านี้หน้าเดียวกัน
+ */
 export default function HomePage() {
   return (
     <PublicShell
       fit
       wide
       right={
-        <>
-          <Link href="/request" className="hidden h-9 items-center rounded-lg px-3 text-sm font-medium text-brand-d hover:bg-brand-pale sm:inline-flex">
-            แจ้งปัญหา
-          </Link>
-          <Link href="/login" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 text-sm font-medium text-ink hover:border-brand hover:text-brand-d">
-            <LogIn className="size-4" aria-hidden />
-            เจ้าหน้าที่ IT
-          </Link>
-        </>
+        <Link href="/login" className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand-pale px-3 text-sm font-medium text-brand-d hover:bg-brand-line/60">
+          <LogIn className="size-4" aria-hidden />เจ้าหน้าที่ IT
+        </Link>
       }
     >
-      <div className="mx-auto my-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-8 sm:py-10 lg:gap-4 lg:py-4" data-testid="landing">
-        {/* ───── Hero ───── */}
-        <section>
-          <span className="tone-blue inline-flex rounded-full px-3 py-0.5 text-xs font-semibold">แผนก ICT · ตอบกลับภายใน 1 วันทำการ</span>
-          <h1 className="mt-3 text-[26px] leading-tight font-bold text-ink sm:text-[34px] lg:mt-2 lg:text-[30px]">
-            มีปัญหาเรื่องคอมพิวเตอร์ โปรแกรม หรือเครือข่าย
-            <br className="hidden sm:block" /> แจ้งทีม ICT ได้ที่นี่
-          </h1>
-          <p className="mt-2.5 max-w-3xl text-base text-sub lg:mt-2">
-            กรอกแบบฟอร์ม 2 ขั้นตอน ระบบจะส่งคำขอให้หัวหน้างานอนุมัติ แล้วทีม ICT จะรับงานต่อ
-            คุณติดตามสถานะได้ตลอดด้วยเลขที่งานและอีเมลของคุณ
-          </p>
+      <div className="mx-auto my-auto grid w-full max-w-6xl items-start gap-4 px-4 py-3 sm:px-6 lg:grid-cols-[minmax(0,1fr)_290px]" data-testid="landing">
+        <section className="rounded-3xl border border-line bg-surface p-5 shadow-card sm:px-6 sm:py-5" aria-label="ฟอร์มแจ้งปัญหา">
+          <RequestForm />
         </section>
 
-        {/* ───── ทางเลือกหลัก + ขั้นตอน (จอคอม = 3 คอลัมน์ในแถวเดียว) ───── */}
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[1fr_1.15fr_1fr]">
-          <Link
-            href="/request"
-            data-testid="landing-request"
-            className="group flex flex-col gap-2.5 rounded-xl border border-line bg-surface p-6 shadow-card transition hover:border-brand focus-visible:border-brand lg:p-5"
-          >
-            <span className="flex size-11 items-center justify-center rounded-lg bg-brand text-on-brand"><Plus className="size-5" aria-hidden /></span>
-            <span className="text-lg font-bold text-ink">แจ้งปัญหาใหม่</span>
-            <span className="text-sub">ใช้เวลาประมาณ 2 นาที ไม่ต้องล็อกอิน</span>
-            <span className="mt-auto inline-flex items-center gap-1 font-semibold text-brand-d">
-              เริ่มกรอกแบบฟอร์ม <ArrowRight className="size-4 transition group-hover:translate-x-0.5" aria-hidden />
-            </span>
-          </Link>
-
-          <div className="flex flex-col gap-2.5 rounded-xl border border-line bg-surface p-6 shadow-card lg:p-5" data-testid="landing-track">
-            <span className="flex size-11 items-center justify-center rounded-lg bg-brand-pale text-brand-d"><Search className="size-5" aria-hidden /></span>
-            <span className="text-lg font-bold text-ink">ติดตามสถานะงาน</span>
-            <span className="text-sub">กรอกเลขที่งานคู่กับอีเมลที่ใช้ตอนแจ้ง หรือเปิดลิงก์ติดตามที่ได้หลังส่งคำขอ</span>
+        <aside className="flex flex-col gap-4">
+          <section id="check" className="rounded-3xl border border-line bg-surface p-5 shadow-card" data-testid="landing-track" aria-labelledby="check-h">
+            <div className="flex items-center gap-2.5">
+              <span className="flex size-9 items-center justify-center rounded-xl bg-brand-pale text-brand-d"><Search className="size-[18px]" aria-hidden /></span>
+              <div>
+                <h2 id="check-h" className="text-base leading-tight font-bold text-ink">เช็กสถานะงาน</h2>
+                <p className="text-xs text-sub">ใช้เลขที่งาน + อีเมลที่ใช้แจ้ง</p>
+              </div>
+            </div>
             <TrackLookup />
-          </div>
+          </section>
 
-        {/* ───── ขั้นตอน ───── */}
-        <section className="rounded-xl border border-line bg-surface p-5 shadow-card sm:col-span-2 sm:p-6 lg:col-span-1 lg:p-5" aria-labelledby="how-h">
-          <h2 id="how-h" className="mb-4 text-base font-bold text-ink">ขั้นตอนหลังแจ้งปัญหา</h2>
-          <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
-            {STEPS.map((s, i) => (
-              <li key={s.title} className="flex gap-3">
-                <span className="num flex size-7 shrink-0 items-center justify-center rounded-full bg-brand-pale text-sm font-bold text-brand-d">{i + 1}</span>
-                <span>
-                  <span className="block font-semibold text-ink">{s.title}</span>
-                  <span className="text-[13px] text-sub">{s.desc}</span>
-                </span>
-              </li>
-            ))}
-          </ol>
-        </section>
-        </div>
+          <a href={`tel:${ICT_CONTACT.phoneExt}`} className="flex items-center gap-3 rounded-3xl border border-line bg-surface px-5 py-4 shadow-card transition hover:border-brand-line" data-testid="ict-contact">
+            <span className="flex size-10 items-center justify-center rounded-xl bg-[var(--teal-bg)] text-[var(--teal-fg)]"><Phone className="size-5" aria-hidden /></span>
+            <span className="text-sm leading-snug">
+              <span className="block text-sub">เรื่องด่วน ติดต่อ{ICT_CONTACT.label}</span>
+              <span className="block text-lg font-bold text-ink">โทร <span className="num">{ICT_CONTACT.phoneExt}</span></span>
+            </span>
+          </a>
+
+          <section className="rounded-3xl border border-line bg-surface px-5 py-4 shadow-card" aria-labelledby="how-h">
+            <h2 id="how-h" className="mb-3 text-sm font-bold text-ink">หลังกดส่งแล้วเป็นอย่างไร</h2>
+            <ol className="space-y-2.5">
+              {STEPS.map((s, i) => (
+                <li key={s.title} className="flex gap-2.5">
+                  <span className="num mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-brand-pale text-[11px] font-bold text-brand-d">{i + 1}</span>
+                  <span className="text-[13px] leading-snug">
+                    <span className="block font-semibold text-ink">{s.title}</span>
+                    <span className="text-sub">{s.desc}</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </section>
+        </aside>
       </div>
     </PublicShell>
   );

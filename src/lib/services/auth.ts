@@ -48,14 +48,14 @@ export class MockAuth implements AuthService {
   }
 }
 
-/** Supabase Auth (email+password) + ตาราง profiles(role: ICO|ITL|ITM) เหมือนระบบเดิม */
+/** Supabase Auth (email+password) + ตาราง profiles(role: ICO|ITL|ITM|ADMIN) เหมือนระบบเดิม */
 export class SupabaseAuth implements AuthService {
   readonly kind = 'supabase' as const;
   private async profileFor(userId: string, email: string): Promise<Profile> {
     const { data, error } = await getSupabase().from('profiles').select('id, display_name, role, is_active').eq('id', userId).maybeSingle();
     if (error || !data) throw new Error('ไม่พบสิทธิ์ผู้ใช้งาน (profiles) — ติดต่อผู้ดูแลระบบ');
     if (data.is_active === false) throw new Error('บัญชีนี้ถูกปิดการใช้งาน');
-    if (!['ICO', 'ITL', 'ITM'].includes(data.role)) throw new Error('บัญชีนี้ไม่มีสิทธิ์เข้าใช้งาน');
+    if (!['ICO', 'ITL', 'ITM', 'ADMIN'].includes(data.role)) throw new Error('บัญชีนี้ไม่มีสิทธิ์เข้าใช้งาน');
     return { id: data.id, display_name: data.display_name || email, role: data.role, is_active: true, email };
   }
   async getSession() {

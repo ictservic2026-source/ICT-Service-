@@ -9,6 +9,7 @@
 import type { Survey, TicketStatus } from '@/types';
 import type { DashData, DashTicket } from './dashboard';
 import { isSelfReported } from './dashboard';
+import { fmtEstimate } from '@/lib/utils/format';
 
 export type StationKey = 'NEW' | 'ICO_WORK' | 'ITL_WAIT' | 'ITM_WAIT' | 'ICO_FINAL';
 
@@ -20,7 +21,7 @@ export const STATIONS: Station[] = [
   { key: 'ICO_WORK', label: 'ICO แก้ไข', who: 'ICO', statuses: ['ICO_WORK'] },
   { key: 'ITL_WAIT', label: 'ITL ตรวจ', who: 'ITL', statuses: ['ITL_WAIT'] },
   { key: 'ITM_WAIT', label: 'IT MGR อนุมัติ', who: 'IT Manager', statuses: ['ITM_WAIT'] },
-  { key: 'ICO_FINAL', label: 'ปิดงาน', who: 'ICO', statuses: ['ICO_FINAL'] },
+  { key: 'ICO_FINAL', label: 'อนุมัติแล้ว/ปิดงาน', who: 'ICO', statuses: ['ICO_FINAL'] },
 ];
 
 /** ขั้นต่อไป: ใครต้องทำอะไร */
@@ -29,15 +30,15 @@ export const NEXT_STEP: Record<TicketStatus, [string, string]> = {
   MGR_WAIT: ['รอหัวหน้างานอนุมัติ', 'อนุมัติแล้วงานจะเข้าคิว ICO'],
   ICO_WORK: ['ICO กำลังแก้ไข', 'บันทึกผลและค่าใช้จ่าย แล้วส่ง ITL'],
   ITL_WAIT: ['รอ ITL ตรวจสอบ', 'ตรวจผลงานและค่าใช้จ่าย แล้วส่ง IT Manager'],
-  ITM_WAIT: ['รอ IT Manager อนุมัติ', 'อนุมัติแล้วกลับไปให้ ICO ปิดงาน'],
-  ICO_FINAL: ['รอ ICO ปิดงาน', 'อนุมัติครบแล้ว สรุปผลและปิดงาน'],
+  ITM_WAIT: ['รอ IT Manager อนุมัติ', 'อนุมัติแล้วกลับไปให้ ICO ดำเนินการต่อ/ปิดงาน'],
+  ICO_FINAL: ['อนุมัติแล้ว · รอดำเนินการ/ปิดงาน', 'เปิด PR / รออะไหล่ (ถ้ามี) แล้วสรุปผลและปิดงาน'],
   DONE: ['งานเสร็จแล้ว', ''],
   REJECTED: ['หัวหน้างานไม่อนุมัติ', 'ไม่มีการดำเนินการต่อ'],
   CANCELLED: ['งานถูกยกเลิก', 'ไม่มีการดำเนินการต่อ'],
 };
 
 /** เส้นทาง 6 จุดในแผงรายละเอียด */
-export const JOURNEY = ['คำขอใหม่', 'ICO แก้ไข', 'ITL ตรวจ', 'IT MGR อนุมัติ', 'ปิดงาน', 'เสร็จ'];
+export const JOURNEY = ['คำขอใหม่', 'ICO แก้ไข', 'ITL ตรวจ', 'IT MGR อนุมัติ', 'ดำเนินการ / ปิดงาน', 'เสร็จ'];
 const JOURNEY_INDEX: Partial<Record<TicketStatus, number>> = { OPEN: 0, MGR_WAIT: 0, ICO_WORK: 1, ITL_WAIT: 2, ITM_WAIT: 3, ICO_FINAL: 4, DONE: 5 };
 
 export const SURVEY_Q: { label: string; max: number; key: keyof Survey }[] = [
@@ -88,6 +89,8 @@ export interface LogRow {
   station: StationKey | null;
   age: number;          // วันนับจากวันที่แจ้ง (งานปิด = ถึงวันปิด)
   cost: number | null;
+  /** ค่าใช้จ่ายประมาณการ (ข้อความ) เมื่อยังไม่มียอดจริง */
+  estimate: string;
   score: number | null;
   survey: Survey | undefined;
 }
@@ -109,6 +112,7 @@ export function buildRows(data: DashData, today: string): LogRow[] {
       station: STATIONS.find((s) => s.statuses.includes(t.status))?.key ?? null,
       age: req ? daysFrom(req, open ? today : closed || today) : 0,
       cost: cost == null || isNaN(cost) ? null : cost,
+      estimate: cost != null && cost > 0 ? '' : fmtEstimate(svc?.cost_estimate_min, svc?.cost_estimate_max),
       score: survey?.score_total ?? t.survey_score ?? null,
       survey,
     };

@@ -1,0 +1,126 @@
+/* ═══ ดีไซน์ทดลอง "ป้ายซ่อม" — ใช้เฉพาะหน้า /preview ═══
+   โมทีฟ: ป้ายแขวนงานซ่อมแบบมีรูร้อย + ตรายาง · สีเหลืองความปลอดภัยใช้กับงานด่วน/สิ่งที่ต้องสนใจเท่านั้น */
+.shop {
+  --floor: #eef0f2;
+  --paper: #ffffff;
+  --ink: #14213d;
+  --ink-2: #4a5568;
+  --ink-3: #7c8799;
+  --rule: #d5dae1;
+  --cobalt: #1d5fd1;
+  --cobalt-d: #1548a6;
+  --cobalt-pale: #e4ecfb;
+  --signal: #f5c518;
+  --signal-ink: #3d2e00;
+  --signal-pale: #fdf3c4;
+  --go: #1e8a4c;
+  --stop: #c8331f;
+  --hole: var(--floor);
+  /* ให้โครงเจ้าหน้าที่ (StaffShell: ไซด์บาร์/หัวหน้า/ปุ่ม) ใช้โทนเดียวกัน — มีผลเฉพาะใต้ .shop */
+  --bg: var(--floor);
+  --surface: var(--paper);
+  --surface-2: #f5f6f8;
+  --surface-3: #e6e9ee;
+  --side: var(--paper);
+  --line: var(--rule);
+  --line-strong: #bcc4cf;
+  --sub: var(--ink-2);
+  --mute: var(--ink-3);
+  --brand: var(--cobalt);
+  --brand-d: var(--cobalt-d);
+  --brand-pale: var(--cobalt-pale);
+  --on-brand: #ffffff;
+  background: var(--floor);
+  color: var(--ink);
+}
+.dark .shop { --surface-2: #142036; --surface-3: #22304a; --line-strong: #3a4a66; --on-brand: #0b1220; }
+
+/* โครงเจ้าหน้าที่ภายใต้ดีไซน์ทดลอง */
+.shop header h1 { font-family: var(--font-bai), var(--font-plex-th), sans-serif; font-size: 20px; }
+.shop nav[aria-label="เมนูหลัก"] a[aria-current="page"] {
+  background: var(--ink);
+  color: var(--paper);
+  box-shadow: inset 5px 0 0 var(--signal);
+  border-radius: 0 6px 6px 0;
+}
+.dark .shop {
+  --floor: #0f1726;
+  --paper: #18233a;
+  --ink: #e8edf5;
+  --ink-2: #a9b4c4;
+  --ink-3: #74829a;
+  --rule: #2b3953;
+  --cobalt: #6f9dff;
+  --cobalt-d: #9dbcff;
+  --cobalt-pale: #1b2d52;
+  --signal-pale: #3a3010;
+  --signal-ink: #f5c518;
+  --go: #4cc27f;
+  --stop: #ff7a66;
+}
+.shop .disp { font-family: var(--font-bai), var(--font-plex-th), sans-serif; }
+
+/* ป้ายซ่อม: มุมซ้ายตัดเฉียง + รูร้อยเชือก */
+.shop .tag {
+  position: relative;
+  background: var(--paper);
+  color: var(--ink);
+  clip-path: polygon(16px 0, 100% 0, 100% 100%, 16px 100%, 0 calc(100% - 16px), 0 16px);
+  padding-left: 30px;
+  border-radius: 0 6px 6px 0;
+}
+.shop .tag::before {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--hole);
+  box-shadow: inset 0 0 0 2px var(--rule);
+}
+.shop .tag.urgent { box-shadow: inset 6px 0 0 var(--signal); }
+.shop .tag.urgent::before { box-shadow: inset 0 0 0 2px var(--signal); }
+.shop button.tag, .shop a.tag { transition: transform .15s ease, background-color .15s ease; }
+.shop button.tag:hover, .shop a.tag:hover { background: var(--cobalt-pale); }
+.shop button.tag:focus-visible, .shop a.tag:focus-visible { outline: none; background: var(--cobalt-pale); box-shadow: inset 0 0 0 2px var(--cobalt); }
+
+/* ป้ายแขวนบนราว (หน้าผู้แจ้ง) */
+.shop .rail { position: relative; padding-top: 28px; }
+.shop .rail::before { content: ""; position: absolute; left: 0; right: 0; top: 8px; height: 4px; border-radius: 2px; background: var(--ink); opacity: .85; }
+.shop .hang { position: relative; transform-origin: 50% -20px; }
+.shop .hang::after { content: ""; position: absolute; left: 50%; top: -20px; width: 2px; height: 20px; background: var(--ink-3); }
+.shop .hang .tag { clip-path: polygon(50% 0, 100% 14px, 100% 100%, 0 100%, 0 14px); padding: 30px 14px 16px; border-radius: 0 0 6px 6px; }
+.shop .hang .tag::before { left: 50%; top: 14px; margin: 0 0 0 -5px; }
+@media (prefers-reduced-motion: no-preference) {
+  .shop .hang:hover { animation: shop-swing .6s ease-out; }
+}
+@keyframes shop-swing { 0% { transform: rotate(0); } 30% { transform: rotate(3deg); } 60% { transform: rotate(-2deg); } 100% { transform: rotate(0); } }
+
+/* ตรายาง — ใช้กับผลลัพธ์สุดท้ายเท่านั้น (เสร็จสิ้น / ไม่อนุมัติ / ยกเลิก) */
+.shop .stamp {
+  display: inline-block;
+  border: 2px solid currentColor;
+  border-radius: 4px;
+  padding: 1px 8px;
+  font-family: var(--font-bai), sans-serif;
+  font-weight: 700;
+  font-size: 13px;
+  transform: rotate(-4deg);
+  opacity: .9;
+  white-space: nowrap;
+}
+
+/* ราวแขวนแบบเตี้ย (หน้าสรุป): ป้ายเล็ก เชือกสั้น */
+.shop .rail.low { padding-top: 22px; }
+.shop .rail.low .hang::after { top: -14px; height: 14px; }
+.shop .rail.low .hang { transform-origin: 50% -14px; }
+.shop .hang .tag.sel { background: var(--signal); color: #3d2e00; }
+.shop .hang .tag.sel::before { box-shadow: inset 0 0 0 2px #3d2e00; }
+.shop .hang .tag.warn { background: var(--signal); color: #3d2e00; }
+.shop .hang .tag.bad { box-shadow: inset 0 -4px 0 var(--stop); }
+
+/* ใบสรุปงาน: ช่องกรอกแบบฟอร์มกระดาษ (เส้นประใต้ค่า) */
+.shop .field-line { border-bottom: 2px dotted var(--rule); }

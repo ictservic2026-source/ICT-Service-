@@ -2,7 +2,7 @@ import type { JobCategory } from '@/types';
 
 /** ตัวอย่างอาการ/วิธีแก้/อะไหล่ แยกตามประเภทงาน — ใช้สร้าง Mock Data ที่สมจริง */
 export const MOCK_CATALOG: Record<
-  JobCategory,
+  Extract<JobCategory, 'Hardware' | 'Software' | 'Network' | 'Other'>,
   { issues: string[]; inspections: string[]; actions: string[]; parts: (string | null)[]; costs: number[] }
 > = {
   Hardware: {

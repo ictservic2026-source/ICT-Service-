@@ -18,6 +18,12 @@ export interface ActionResult {
   receipt: AutomationReceipt | null;
 }
 
+/** แนบลายเซ็นเจ้าหน้าที่ (URL) ลงใบงานเมื่อส่งต่อ/อนุมัติ — ไม่มีลายเซ็นก็ทำงานเหมือนเดิม */
+function withSig(tr: W.Transition, sig: string | null | undefined, key: 'ico_sig_url' | 'itl_sig_url' | 'itm_sig_url'): W.Transition {
+  if (!sig || !tr.ticketPatch) return tr;
+  return { ...tr, ticketPatch: { ...tr.ticketPatch, [key]: sig } };
+}
+
 export class TicketActions {
   wsMaster: WorkStatusMaster[] = WORK_STATUS_FALLBACK;
   constructor(
@@ -114,17 +120,17 @@ export class TicketActions {
   }
 
   /* ───────── ICO ───────── */
-  async icoSave(no: string, input: W.WorkInput, send: boolean, files?: File[]): Promise<ActionResult> {
+  async icoSave(no: string, input: W.WorkInput, send: boolean, files?: File[], sig?: string | null): Promise<ActionResult> {
     const urls = await this.uploadAll(files, `services/${no}`);
-    return this.run(no, (t, svc) => W.icoSaveWork(t, svc, {
+    return this.run(no, (t, svc) => withSig(W.icoSaveWork(t, svc, {
       ...input, attachment_urls: [...(svc?.attachment_urls || []), ...urls],
-    }, send, this.ctx()), W.ICO_CAN_WORK);
+    }, send, this.ctx()), send ? sig : null, 'ico_sig_url'), [...W.ICO_CAN_WORK, 'ICO_FINAL']);
   }
   async icoDirect(no: string, by: string): Promise<ActionResult> {
     return this.run(no, (t, svc) => W.icoDirectForward(t, svc, by, this.ctx()), W.ICO_CAN_WORK);
   }
   async icoClose(no: string, input: W.CloseInput): Promise<ActionResult> {
-    return this.run(no, (t, svc) => W.icoClose(t, svc, input, this.ctx()), ['ICO_FINAL']);
+    return this.run(no, (t, svc) => W.icoClose(t, svc, input, this.ctx()), W.CAN_CLOSE);
   }
 
   /* ───────── ITL ───────── */
@@ -132,15 +138,15 @@ export class TicketActions {
     const urls = await this.uploadAll(files, `itl-services/${no}`);
     return this.run(no, (t, svc) => W.itlSaveWork(t, svc, {
       ...input, attachment_urls: urls.length ? [...(svc?.attachment_urls || []), ...urls] : null,
-    }, comment, this.ctx()), ['ITL_WAIT']);
+    }, comment, this.ctx()), ['ITL_WAIT', 'ICO_FINAL']);
   }
-  async itlDecide(no: string, action: W.ItlAction, comment: string | undefined, by: string): Promise<ActionResult> {
-    return this.run(no, (t, svc) => W.itlDecision(t, svc, action, comment, by, this.wsMaster, this.ctx()), ['ITL_WAIT']);
+  async itlDecide(no: string, action: W.ItlAction, comment: string | undefined, by: string, sig?: string | null): Promise<ActionResult> {
+    return this.run(no, (t, svc) => withSig(W.itlDecision(t, svc, action, comment, by, this.wsMaster, this.ctx()), action === 'ITL_APPROVE' ? sig : null, 'itl_sig_url'), ['ITL_WAIT']);
   }
 
   /* ───────── ITM ───────── */
-  async itmDecide(no: string, action: W.ItmAction, comment: string | undefined, by: string): Promise<ActionResult> {
-    return this.run(no, (t, svc) => W.itmDecision(t, svc, action, comment, by, this.ctx()), ['ITM_WAIT']);
+  async itmDecide(no: string, action: W.ItmAction, comment: string | undefined, by: string, sig?: string | null): Promise<ActionResult> {
+    return this.run(no, (t, svc) => withSig(W.itmDecision(t, svc, action, comment, by, this.ctx()), action === 'ITM_APPROVE' ? sig : null, 'itm_sig_url'), ['ITM_WAIT']);
   }
 
   /* ───────── ใช้ร่วมกัน ───────── */

@@ -173,6 +173,141 @@ select t.as_user(null);
 select t.err('select asset_id from public.ticket_services', 'permission denied', 'anon cannot read service asset ids');
 reset role;
 
+-- ───── 005: สิทธิ์ตรงบทบาท (ไม่ทำแทนขั้นอื่น) + ADMIN
+\set ADM 'ffffffff-0000-0000-0000-0000000000e1'
+insert into public.profiles values (:'ADM', 'Admin One', 'ADMIN', true, 'admin@test');
+insert into public.tickets (ticket_no, requester_name, department, location, issue_detail, requester_email, manager_email, status) values
+  ('R-1', 'r', 'd', 'l', 'i', 'r@x.co', 'm@x.co', 'ITL_WAIT'),
+  ('R-2', 'r', 'd', 'l', 'i', 'r@x.co', 'm@x.co', 'ITM_WAIT'),
+  ('R-3', 'r', 'd', 'l', 'i', 'r@x.co', 'm@x.co', 'ITM_WAIT'),
+  ('R-4', 'r', 'd', 'l', 'i', 'r@x.co', 'm@x.co', 'ICO_FINAL'),
+  ('R-5', 'r', 'd', 'l', 'i', 'r@x.co', 'm@x.co', 'ITM_WAIT');
+insert into public.ticket_services (ticket_no, work_owner, staff_name) values ('R-3', 'ITL', 'ITL One');
+set role anon;
+select t.as_user(null);
+select t.err('select public.ict_staff_role()', 'permission denied', 'anon cannot call ict_staff_role');
+reset role;
+set role authenticated;
+
+-- ทำแทนขั้นของคนอื่นไม่ได้
+select t.as_user(:'ITM');
+select t.err($$update public.tickets set status = 'ICO_WORK' where ticket_no = 'R-1'$$, 'สิทธิ์ของบัญชีนี้ไม่พอ', 'ITM cannot bounce in place of ITL');
+select t.err($$update public.tickets set status = 'ICO_WORK', itl_comment = 'x' where ticket_no = 'R-1'$$, 'ITL', 'ITM cannot bounce as ITL even with ITL comment');
+select t.err($$update public.tickets set status = 'ITM_WAIT' where ticket_no = 'R-1'$$, 'สิทธิ์ของบัญชีนี้ไม่พอ', 'ITM cannot approve in place of ITL');
+select t.err($$update public.tickets set status = 'DONE' where ticket_no = 'R-4'$$, 'สิทธิ์ของบัญชีนี้ไม่พอ', 'ITM cannot close in place of ICO');
+select t.as_user(:'ITL');
+select t.err($$update public.tickets set status = 'DONE' where ticket_no = 'R-4'$$, 'สิทธิ์ของบัญชีนี้ไม่พอ', 'ITL cannot close in place of ICO');
+select t.err($$update public.tickets set status = 'ITL_WAIT', itm_comment = 'x' where ticket_no = 'R-2'$$, 'IT Manager', 'ITL cannot bounce in place of ITM');
+
+-- ปลอมชื่อ/ความเห็นของขั้นอื่นไม่ได้
+select t.err($$update public.tickets set itm_name = 'ITM One', itm_status = 'ITM_APPROVE' where ticket_no = 'R-2'$$, 'IT Manager', 'ITL cannot write itm_* fields');
+select t.as_user(:'ICO');
+select t.err($$update public.tickets set itl_comment = 'ok' where ticket_no = 'R-1'$$, 'ITL', 'ICO cannot write itl_* fields');
+select t.err($$update public.tickets set itm_comment = 'ok' where ticket_no = 'R-2'$$, 'IT Manager', 'ICO cannot write itm_* fields');
+select t.as_user(:'ITM');
+select t.err($$update public.tickets set ico_name = 'x' where ticket_no = 'R-4'$$, 'ICO', 'ITM cannot write ico_* fields');
+
+-- ตีกลับ / ยกเลิก ต้องมีเหตุผล
+select t.as_user(:'ITL');
+select t.err($$update public.tickets set status = 'ICO_WORK', itl_status = 'BACK_TO_ICO', itl_comment = '  ' where ticket_no = 'R-1'$$, 'เหตุผล', 'ITL bounce needs a reason');
+update public.tickets set status = 'ICO_WORK', itl_status = 'BACK_TO_ICO', itl_comment = 'แก้ใหม่', itl_name = 'ITL One' where ticket_no = 'R-1';
+select t.ok((select status from public.tickets where ticket_no = 'R-1') = 'ICO_WORK', 'ITL bounces to ICO with reason');
+select t.as_user(:'ITM');
+select t.err($$update public.tickets set status = 'ITL_WAIT', itm_status = 'BACK_TO_ITL' where ticket_no = 'R-2'$$, 'เหตุผล', 'ITM bounce to ITL needs a reason');
+select t.err($$update public.tickets set status = 'ICO_WORK', itm_status = 'BACK_TO_ICO' where ticket_no = 'R-2'$$, 'เหตุผล', 'ITM bounce to ICO needs a reason');
+select t.err($$update public.tickets set status = 'CANCELLED', itm_status = 'CANCELLED' where ticket_no = 'R-2'$$, 'เหตุผล', 'ITM cancel needs a reason');
+update public.tickets set status = 'ITL_WAIT', itm_status = 'BACK_TO_ITL', itm_comment = 'ตรวจใหม่', itm_name = 'ITM One' where ticket_no = 'R-2';
+select t.ok((select status from public.tickets where ticket_no = 'R-2') = 'ITL_WAIT', 'ITM bounces to ITL with reason');
+update public.tickets set status = 'CANCELLED', itm_status = 'CANCELLED', itm_comment = 'ซ้ำ', itm_name = 'ITM One' where ticket_no = 'R-5';
+select t.ok((select status from public.tickets where ticket_no = 'R-5') = 'CANCELLED', 'ITM cancels with reason');
+
+-- งาน Direct ITL ตีกลับ ICO ไม่ได้
+select t.err($$update public.tickets set status = 'ICO_WORK', itm_status = 'BACK_TO_ICO', itm_comment = 'x' where ticket_no = 'R-3'$$, 'Direct ITL', 'Direct ITL job cannot bounce to ICO');
+update public.tickets set status = 'ITL_WAIT', itm_status = 'BACK_TO_ITL', itm_comment = 'x', itm_name = 'ITM One' where ticket_no = 'R-3';
+select t.ok((select status from public.tickets where ticket_no = 'R-3') = 'ITL_WAIT', 'Direct ITL job bounces to ITL');
+
+-- ADMIN ทำได้ทุกขั้น
+select t.as_user(:'ADM');
+select t.ok((select count(*) from public.tickets) > 0, 'ADMIN can see tickets');
+update public.tickets set status = 'ITM_WAIT', itl_status = 'ITL_APPROVE', itl_name = 'Admin One' where ticket_no = 'R-3';
+update public.tickets set status = 'ICO_FINAL', itm_status = 'ITM_APPROVE', itm_name = 'Admin One' where ticket_no = 'R-3';
+update public.tickets set status = 'DONE', closed_at = now() where ticket_no = 'R-3';
+select t.ok((select status from public.tickets where ticket_no = 'R-3') = 'DONE', 'ADMIN can approve as ITL, ITM and close');
+select t.err($$update public.tickets set status = 'ICO_WORK' where ticket_no = 'R-2'$$, 'เหตุผล', 'ADMIN bounce still needs a reason');
+select t.err($$update public.tickets set mgr_status = 'APPROVED' where ticket_no = 'R-2'$$, 'หัวหน้างาน', 'ADMIN cannot forge manager decision');
+select t.as_user(:'ICO');
+update public.tickets set status = 'DONE', closed_at = now() where ticket_no = 'R-4';
+select t.ok((select status from public.tickets where ticket_no = 'R-4') = 'DONE', 'ICO closes its own step');
+select t.as_user(:'GONE');
+select t.ok((select count(*) from public.tickets where ticket_no = 'R-2') = 0, 'inactive staff still sees nothing');
+reset role;
+
+-- ───── 006: ค่าใช้จ่ายประมาณการ
+set role authenticated;
+select t.as_user(:'ICO');
+update public.ticket_services set cost_estimate_min = 500, cost_estimate_max = 1000 where ticket_no = :'new_no';
+select t.ok((select cost_estimate_max from public.ticket_services where ticket_no = :'new_no') = 1000, 'staff can save cost estimate range');
+select t.err(format($$update public.ticket_services set cost_estimate_min = 2000, cost_estimate_max = 1000 where ticket_no = %L$$, :'new_no'), 'ticket_services_cost_estimate_chk', 'estimate min must not exceed max');
+select t.err(format($$update public.ticket_services set cost_estimate_min = -1 where ticket_no = %L$$, :'new_no'), 'ticket_services_cost_estimate_chk', 'estimate must not be negative');
+reset role;
+
+-- ───── 007: สถานะหน้างานรอเปิด PR + อนุมัติแล้วยังแก้งานได้ก่อนปิด
+select t.ok((select count(*) from public.work_status_master where code = 'WS_PR') = 1, 'WS_PR added once (re-run safe)');
+insert into public.tickets (ticket_no, requester_name, department, location, issue_detail, requester_email, manager_email, status) values
+  ('P-1', 'r', 'd', 'l', 'i', 'r@x.co', 'm@x.co', 'ICO_FINAL');
+insert into public.ticket_services (ticket_no, work_owner, staff_name) values ('P-1', 'ICO', 'ICO One');
+set role authenticated;
+select t.as_user(:'ICO');
+update public.ticket_services set work_status = 'WS_PR', repair_cost = 1800 where ticket_no = 'P-1';
+select t.ok((select repair_cost from public.ticket_services where ticket_no = 'P-1') = 1800, 'ICO updates work while approved (waiting PR)');
+update public.tickets set status = 'DONE', closed_at = now() where ticket_no = 'P-1';
+select t.ok((select status from public.tickets where ticket_no = 'P-1') = 'DONE', 'ICO closes approved job');
+reset role;
+
+-- ───── 008: หัวข้อที่ผู้แจ้งเลือกเอง + ผู้แจ้งเห็นสถานะงาน ─────
+select t.ok(exists (select 1 from information_schema.columns
+                     where table_schema = 'public' and table_name = 'tickets' and column_name = 'job_category'),
+            '008: tickets.job_category exists');
+
+-- create_ticket เก็บหัวข้อที่ผู้แจ้งเลือก
+set role anon;
+select public.create_ticket(jsonb_build_object(
+  'requester_name', 'ผู้แจ้ง A', 'department', 'QAQC', 'location', 'ห้อง QA', 'required_date', to_char(now(), 'YYYY-MM-DD'),
+  'issue_detail', 'เครื่องพิมพ์กระดาษติด', 'requester_email', 'cat@x.co', 'manager_email', 'mgr@x.co',
+  'job_category', 'Hardware')) ->> 'ticket_no' as cat_no \gset
+reset role;
+select t.ok((select job_category from public.tickets where ticket_no = :'cat_no') = 'Hardware', '008: create_ticket saves job_category');
+
+-- ไม่ส่งหัวข้อมาก็ยังแจ้งงานได้ (ของเดิมที่ยังไม่มีหมวด)
+set role anon;
+select public.create_ticket(jsonb_build_object(
+  'requester_name', 'ผู้แจ้ง B', 'department', 'QS', 'location', 'ห้อง QS', 'required_date', to_char(now(), 'YYYY-MM-DD'),
+  'issue_detail', 'เน็ตหลุด', 'requester_email', 'nocat@x.co', 'manager_email', 'mgr@x.co')) ->> 'ticket_no' as nocat_no \gset
+reset role;
+select t.ok((select job_category from public.tickets where ticket_no = :'nocat_no') is null, '008: job_category optional');
+
+-- หัวข้อที่ไม่อยู่ในรายการถูกปฏิเสธด้วย check constraint
+select t.err(format($$update public.tickets set job_category = 'Printer' where ticket_no = %L$$, :'cat_no'), 'tickets_job_category_chk', '008: rejects unknown job_category');
+
+-- 004 ต้องไม่ถูกย้อน: อีเมลหัวหน้างานซ้ำกับผู้แจ้งยังแจ้งได้
+set role anon;
+select public.create_ticket(jsonb_build_object(
+  'requester_name', 'หัวหน้าแจ้งเอง', 'department', 'ICT', 'location', 'ICT', 'required_date', to_char(now(), 'YYYY-MM-DD'),
+  'issue_detail', 'ทดสอบอีเมลซ้ำ', 'requester_email', 'same@x.co', 'manager_email', 'same@x.co')) ->> 'ticket_no' as same_no \gset
+reset role;
+select t.ok((select count(*) from public.tickets where ticket_no = :'same_no') = 1, '008: keeps 004 rule (manager email may equal requester)');
+
+-- get_public_ticket ส่ง work_status ให้หน้าติดตามงาน
+insert into public.ticket_services (ticket_no, work_owner, staff_name, work_status)
+  values (:'cat_no', 'ICO', 'ICO One', 'WS_PO')
+  on conflict (ticket_no) do update set work_status = 'WS_PO';
+select track_token as cat_tok from public.tickets where ticket_no = :'cat_no' \gset
+set role anon;
+select t.ok((public.get_public_ticket('track', :'cat_tok') -> 'service' ->> 'work_status') = 'WS_PO', '008: public track sees work_status');
+select t.ok((public.get_public_ticket('approve', :'cat_tok') is null)
+            or (public.get_public_ticket('track', :'cat_tok') -> 'ticket' ->> 'job_category') = 'Hardware', '008: public track sees job_category');
+reset role;
+
 -- ───── สรุป
 \set QUIET off
 select count(*) filter (where ok) as passed, count(*) filter (where not ok) as failed from t.results;

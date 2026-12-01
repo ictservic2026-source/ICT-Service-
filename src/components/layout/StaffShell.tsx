@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import clsx from 'clsx';
-import { BarChart3, BookOpen, FileSpreadsheet, FlaskConical, LogOut, Menu, ShieldCheck, UserCog, Wrench, X } from 'lucide-react';
+import { BarChart3, BookOpen, FileSpreadsheet, FlaskConical, LogOut, Menu, PenLine, ShieldCheck, UserCog, Wrench, X } from 'lucide-react';
 import type { Role } from '@/types';
 import { ROLE_LABEL, ROLE_PORTAL } from '@/lib/constants';
 import { useServices, useSession } from '@/hooks';
@@ -13,16 +13,20 @@ import { Brand } from './Brand';
 import { DemoBanner } from './DemoBanner';
 import { NotifyBell } from './NotifyBell';
 import { ThemeToggle } from './ThemeToggle';
+import { MySignatureDialog, useMySignature } from '@/components/tickets/StaffSignature';
+import { LineLinkButton } from './LineLink';
 
 interface NavItem { href: string; label: string; icon: React.ReactNode; roles: Role[]; mockOnly?: boolean }
+/** แต่ละบทบาทเห็นเฉพาะหน้าของตัวเอง + Dashboard + สมุดงาน · ADMIN เห็นทุกหน้า
+ *  (หน้าแต่ละหน้าตรวจสิทธิ์ซ้ำด้วย roles ของ StaffShell — ต้องแก้ให้ตรงกัน) */
 const NAV: NavItem[] = [
-  { href: '/ico', label: 'งาน ICO', icon: <Wrench />, roles: ['ICO', 'ITL', 'ITM'] },
-  { href: '/itl', label: 'งาน ITL (ตรวจสอบ)', icon: <ShieldCheck />, roles: ['ITL', 'ITM'] },
-  { href: '/itm', label: 'IT Manager (อนุมัติ)', icon: <UserCog />, roles: ['ITM'] },
-  { href: '/dashboard', label: 'Dashboard', icon: <BarChart3 />, roles: ['ICO', 'ITL', 'ITM'] },
-  { href: '/logbook', label: 'สมุดงาน', icon: <BookOpen />, roles: ['ICO', 'ITL', 'ITM'] },
-  { href: '/reports', label: 'รายงาน / Export', icon: <FileSpreadsheet />, roles: ['ICO', 'ITL', 'ITM'] },
-  { href: '/demo', label: 'ศูนย์ทดสอบ (Demo)', icon: <FlaskConical />, roles: ['ICO', 'ITL', 'ITM'], mockOnly: true },
+  { href: '/ico', label: 'งาน ICO', icon: <Wrench />, roles: ['ICO', 'ADMIN'] },
+  { href: '/itl', label: 'งาน ITL (ตรวจสอบ)', icon: <ShieldCheck />, roles: ['ITL', 'ADMIN'] },
+  { href: '/itm', label: 'IT Manager (อนุมัติ)', icon: <UserCog />, roles: ['ITM', 'ADMIN'] },
+  { href: '/dashboard', label: 'Dashboard', icon: <BarChart3 />, roles: ['ICO', 'ITL', 'ITM', 'ADMIN'] },
+  { href: '/logbook', label: 'สมุดงาน', icon: <BookOpen />, roles: ['ICO', 'ITL', 'ITM', 'ADMIN'] },
+  { href: '/reports', label: 'รายงาน / Export', icon: <FileSpreadsheet />, roles: ['ADMIN'] },
+  { href: '/demo', label: 'ศูนย์ทดสอบ (Demo)', icon: <FlaskConical />, roles: ['ICO', 'ITL', 'ITM', 'ADMIN'], mockOnly: true },
 ];
 
 /** โครงหน้าเจ้าหน้าที่ + Route guard (บทบาทเดียวกับ data-roles ของ protected-page.js เดิม) */
@@ -37,7 +41,8 @@ export function StaffShell({ roles, title, subtitle, actions, children, wide }: 
 
   useEffect(() => {
     if (user === undefined) return;
-    if (!user) router.replace(`/login?next=${encodeURIComponent(path)}`);
+    // เก็บ query ไว้ด้วย (เช่น /itl?open=ICT-2611-142 จากลิงก์ใน LINE/อีเมล) เข้าสู่ระบบแล้วจะเปิดงานนั้นต่อทันที
+    if (!user) router.replace(`/login?next=${encodeURIComponent(path + (typeof window !== 'undefined' ? window.location.search : ''))}`);
     else if (!roles.includes(user.role)) router.replace(ROLE_PORTAL[user.role]);
   }, [user, roles, router, path]);
   useEffect(() => { setMenu(false); }, [path]);
@@ -56,8 +61,8 @@ export function StaffShell({ roles, title, subtitle, actions, children, wide }: 
           return (
             <li key={n.href}>
               <Link href={n.href} aria-current={on ? 'page' : undefined}
-                className={clsx('flex items-center gap-3 px-3 py-2.5 text-sm font-medium transition [&>svg]:size-[18px]',
-                  on ? 'rounded-r-lg bg-brand-pale text-brand-d shadow-[inset_3px_0_0_var(--brand)]' : 'rounded-lg text-sub hover:bg-surface-3 hover:text-ink')}>
+                className={clsx('flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition [&>svg]:size-[18px]',
+                  on ? 'bg-brand-pale text-brand-d [&>svg]:text-brand' : 'text-sub hover:bg-surface-3 hover:text-ink')}>
                 {n.icon}{n.label}
               </Link>
             </li>
@@ -70,7 +75,7 @@ export function StaffShell({ roles, title, subtitle, actions, children, wide }: 
           <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-ink" data-testid="me-name">{user.display_name}</p><p className="truncate text-xs text-mute" data-testid="me-role">{ROLE_LABEL[user.role]}</p></div>
         </div>
         <button onClick={async () => { await signOut(); router.replace('/login'); }} data-testid="logout"
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface py-2 text-sm text-sub transition hover:bg-surface-3 hover:text-ink"><LogOut className="size-4" />ออกจากระบบ</button>
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-line bg-surface py-2 text-sm text-sub transition hover:bg-surface-3 hover:text-ink"><LogOut className="size-4" />ออกจากระบบ</button>
       </div>
     </nav>
   );
@@ -96,11 +101,32 @@ export function StaffShell({ roles, title, subtitle, actions, children, wide }: 
             {subtitle && <p className="truncate text-xs text-sub">{subtitle}</p>}
           </div>
           {actions}
+          <LineLinkButton userId={user.id} />
+          <SignatureButton userId={user.id} />
           <NotifyBell />
           <ThemeToggle />
         </header>
         <main className={clsx('mx-auto w-full flex-1 px-4 py-5 sm:px-6', wide ? 'max-w-[1500px]' : 'max-w-7xl')}>{children}</main>
       </div>
     </div>
+  );
+}
+
+/** ปุ่ม "ลายเซ็นของฉัน" บนแถบบน — เพิ่ม/แก้ลายเซ็นได้โดยไม่ต้องเปิดงาน */
+function SignatureButton({ userId }: { userId: string }) {
+  const [open, setOpen] = useState(false);
+  const { url, loaded } = useMySignature(userId);
+  const missing = loaded && !url;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} data-testid="btn-my-signature"
+        title={missing ? 'ยังไม่มีลายเซ็น — กดเพื่อเพิ่ม' : 'ลายเซ็นของฉัน'}
+        className={clsx('inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium transition',
+          missing ? 'bg-brand-pale text-brand-d hover:brightness-95' : 'text-sub hover:bg-surface-3 hover:text-ink')}>
+        <PenLine className="size-4" aria-hidden />
+        <span className="hidden sm:inline">{missing ? 'เพิ่มลายเซ็น' : 'ลายเซ็นของฉัน'}</span>
+      </button>
+      <MySignatureDialog userId={userId} open={open} onClose={() => setOpen(false)} />
+    </>
   );
 }

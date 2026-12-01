@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "tsx scripts/test-workflow.ts",
+    "test": "tsx scripts/test-dashboard.ts",
+    "test:bot": "tsx scripts/test-bot.ts",
     "check:db": "tsx scripts/check-supabase.ts",
     "test:db": "bash supabase/tests/run.sh"
   },

@@ -5,7 +5,7 @@
 import type { Priority, Survey, Ticket, TicketLog, TicketService, TicketStatus } from '@/types';
 import type { Snapshot } from '@/lib/services/repository';
 import { STATUS_META, STATUS_ORDER } from '@/lib/constants';
-import { fmtDateTime } from '@/lib/utils/format';
+import { fmtDateTime, fmtEstimate } from '@/lib/utils/format';
 
 export type Period = 'all' | 'month' | 'year' | 'range';
 export interface ReportFilter {
@@ -85,7 +85,7 @@ export function ticketRows(r: ReportResult) {
       'รหัสทรัพย์สิน': t.asset_id || '', 'รายละเอียดปัญหา': t.issue_detail, 'สถานะ': STATUS_META[t.status]?.label ?? t.status,
       'ความสำคัญ': s?.priority ?? '', 'หัวหน้างานผู้อนุมัติ': t.mgr_name || '', 'ผลอนุมัติหัวหน้างาน': t.mgr_status || '',
       'ความเห็นหัวหน้างาน': t.mgr_comment || '', 'ผู้ปฏิบัติงาน (ICO/ITL)': s?.staff_name || '', 'หมวดงาน': s?.job_category || '',
-      'ค่าใช้จ่าย (บาท)': s?.repair_cost ?? '', 'ชั่วโมงทำงาน': s?.work_hours ?? '', 'วันที่ปิดงาน': t.closed_at ? fmtDateTime(t.closed_at) : '',
+      'ค่าใช้จ่าย (บาท)': s?.repair_cost ?? '', 'ค่าใช้จ่ายประมาณการ (บาท)': fmtEstimate(s?.cost_estimate_min, s?.cost_estimate_max).replace('฿', ''), 'ชั่วโมงทำงาน': s?.work_hours ?? '', 'วันที่ปิดงาน': t.closed_at ? fmtDateTime(t.closed_at) : '',
       'คะแนนประเมินความพึงพอใจ (เต็ม 100)': sv?.score_total ?? '',
       'จำนวนไฟล์แนบ (รูป)': arr(t.issue_img_url).length, 'จำนวนไฟล์แนบ (เอกสาร)': arr(t.attachment_url).length,
       'ลิงก์ไฟล์รูปภาพ': arr(t.issue_img_url).join(' | '), 'ลิงก์ไฟล์เอกสารแนบ': arr(t.attachment_url).join(' | '),
@@ -124,7 +124,7 @@ export function serviceRows(r: ReportResult) {
   return r.services.map((s) => clean({
     'เลขที่ Ticket': s.ticket_no, 'รหัสทรัพย์สิน (ยืนยันโดย IT)': s.asset_id || '', 'ผู้ปฏิบัติงาน': s.staff_name, 'วันที่รับงาน': s.received_date || '',
     'รายละเอียดการตรวจสอบ': s.inspection_detail || '', 'รายละเอียดการดำเนินการ': s.action_detail || '', 'อะไหล่ที่ใช้': s.spare_parts_detail || '',
-    'ค่าใช้จ่าย': s.repair_cost ?? '', 'ชั่วโมงทำงาน': s.work_hours ?? '', 'วันที่เสร็จสิ้น': s.finish_date || '',
+    'ค่าใช้จ่าย': s.repair_cost ?? '', 'ประมาณการต่ำสุด': s.cost_estimate_min ?? '', 'ประมาณการสูงสุด': s.cost_estimate_max ?? '', 'ชั่วโมงทำงาน': s.work_hours ?? '', 'วันที่เสร็จสิ้น': s.finish_date || '',
     'หมายเหตุเพิ่มเติม': s.additional_notes || '', 'ข้อเสนอแนะ': s.recommendations || '', 'สรุปผลปิดงาน': s.close_summary || '',
     'ผลปิดงาน': s.close_result || '', 'อัปเดตล่าสุด': s.updated_at ? fmtDateTime(s.updated_at) : '',
   }));

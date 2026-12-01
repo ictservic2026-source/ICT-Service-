@@ -39,7 +39,7 @@ export function TrackLookup() {
   }
 
   return (
-    <form onSubmit={submit} noValidate className="mt-1 flex flex-col gap-3" data-testid="track-lookup">
+    <form onSubmit={submit} noValidate className="mt-4 flex flex-col gap-3" data-testid="track-lookup">
       <Field label="เลขที่งาน" htmlFor="tl-no">
         <Input id="tl-no" value={no} onChange={(e) => { setNo(e.target.value); setMsg(''); }} placeholder="ICT-2610-14" autoComplete="off" className="num uppercase" />
       </Field>
@@ -47,7 +47,7 @@ export function TrackLookup() {
         <Input id="tl-email" type="email" value={email} onChange={(e) => { setEmail(e.target.value); setMsg(''); }} placeholder="name@nissei.co.th" autoComplete="email" />
       </Field>
       {msg && <p role="alert" data-testid="track-lookup-error" className="rounded-lg bg-[var(--err-bg)] px-3 py-2 text-sm text-[var(--err-fg)]">{msg}</p>}
-      <Button type="submit" variant="secondary" loading={busy} disabled={!svc}><Search className="size-4" aria-hidden />ค้นหางานของฉัน</Button>
+      <Button type="submit" variant="secondary" loading={busy} disabled={!svc}><Search className="size-4" aria-hidden />ดูสถานะ</Button>
     </form>
   );
 }

@@ -10,6 +10,7 @@
  *                                                                       │ ITM อนุมัติ
  *                                                                       ▼
  *                                                   ICO_FINAL ──(ICO ปิดงาน)──▶ DONE ──▶ Survey
+ *   ICO_FINAL = "อนุมัติแล้ว · รอดำเนินการ/ปิดงาน": งานขอซื้อ เปิด PR / รออะไหล่ / ซ่อม ต่อในขั้นนี้ (อัปเดตงานได้ ไม่ต้องส่งอนุมัติซ้ำ)
  *
  * ทุกฟังก์ชันคืน `Transition` (patch + log + automation event) ให้ชั้น service นำไปเขียนลง repository
  * ถ้าผิดกติกาจะ throw WorkflowError พร้อมข้อความภาษาไทยเหมือนระบบเดิม
@@ -46,6 +47,21 @@ const orNull = (s?: string | null) => clean(s) || null;
 /* ───────── helpers: สถานะที่ ICO ทำงานได้ / ผู้จัดการตัดสินได้ ───────── */
 export const ICO_CAN_WORK: TicketStatus[] = ['OPEN', 'MGR_WAIT', 'ICO_WORK'];
 export const MANAGER_CAN_DECIDE: TicketStatus[] = ['OPEN', 'MGR_WAIT', 'ICO_WORK'];
+/** ปิดงานได้: IT Manager อนุมัติครบแล้ว */
+export const CAN_CLOSE: TicketStatus[] = ['ICO_FINAL'];
+
+/** งานที่ ICT แจ้งเอง (แผนกผู้แจ้ง = ICT) — ปิดงานได้โดยไม่ส่งแบบประเมิน เพราะประเมินตัวเองไม่ได้ */
+export const isSelfReported = (t: Pick<Ticket, 'department'>) => (t.department || '').trim().toUpperCase() === 'ICT';
+
+/** ค่าใช้จ่ายประมาณการของงาน (null = ไม่ได้ประมาณการ) */
+export function costEstimateOf(svc?: Pick<TicketService, 'cost_estimate_min' | 'cost_estimate_max'> | null): { min: number; max: number } | null {
+  const n = (v: unknown) => (v == null || v === '' ? null : Number(v));
+  const a = n(svc?.cost_estimate_min), b = n(svc?.cost_estimate_max);
+  const min = a ?? b, max = b ?? a;
+  return min == null || max == null || isNaN(min) || isNaN(max) ? null : { min, max };
+}
+/** มีค่าใช้จ่ายจริงแล้ว (> 0) */
+export const hasActualCost = (svc?: Pick<TicketService, 'repair_cost'> | null) => Number(svc?.repair_cost) > 0;
 
 export function approveLink(t: Pick<Ticket, 'approve_token'>, ctx: Ctx) {
   return `${ctx.origin}/approve/${t.approve_token ?? ''}`;
@@ -144,6 +160,9 @@ export interface WorkInput {
   action_detail?: string | null;
   spare_parts_detail?: string | null;
   repair_cost?: number | null;
+  /** ค่าใช้จ่ายประมาณการ (migration 006) — ใส่ตัวเดียวได้ */
+  cost_estimate_min?: number | null;
+  cost_estimate_max?: number | null;
   finish_date?: string | null;
   recommendations?: string | null;
   additional_notes?: string | null;
@@ -158,6 +177,15 @@ export function normAsset(v: string | null | undefined): string | null {
   return s || null;
 }
 
+function estimatePatch(i: WorkInput): Pick<TicketService, 'cost_estimate_min' | 'cost_estimate_max'> {
+  const ok = (v?: number | null) => (v == null || !Number.isFinite(v) ? null : v);
+  let min = ok(i.cost_estimate_min), max = ok(i.cost_estimate_max);
+  if ((min != null && min < 0) || (max != null && max < 0)) throw new WorkflowError('ค่าใช้จ่ายประมาณการต้องไม่ติดลบ');
+  if (min == null) min = max; else if (max == null) max = min;
+  if (min != null && max != null && min > max) throw new WorkflowError('ค่าใช้จ่ายประมาณการ: ค่าต่ำสุดต้องไม่มากกว่าค่าสูงสุด');
+  return { cost_estimate_min: min, cost_estimate_max: max };
+}
+
 function workPatch(i: WorkInput, owner: 'ICO' | 'ITL', ctx: Ctx): Partial<TicketService> {
   return {
     work_owner: owner,
@@ -170,6 +198,7 @@ function workPatch(i: WorkInput, owner: 'ICO' | 'ITL', ctx: Ctx): Partial<Ticket
     action_detail: orNull(i.action_detail),
     spare_parts_detail: orNull(i.spare_parts_detail),
     repair_cost: i.repair_cost ?? null,
+    ...estimatePatch(i),
     finish_date: i.finish_date || null,
     recommendations: orNull(i.recommendations),
     additional_notes: orNull(i.additional_notes),
@@ -181,11 +210,20 @@ function workPatch(i: WorkInput, owner: 'ICO' | 'ITL', ctx: Ctx): Partial<Ticket
 
 export function icoSaveWork(t: Ticket, svc: TicketService | null, input: WorkInput, send: boolean, ctx: Ctx): Transition {
   if (svc?.work_owner === 'ITL') throw new WorkflowError('งานนี้เป็นงาน Direct ITL — ICO ไม่ต้องบันทึกรายละเอียดงาน');
-  if (!ICO_CAN_WORK.includes(t.status)) throw new WorkflowError('ตั๋วนี้ไม่ได้อยู่ในขั้นตอนที่ ICO บันทึกงานได้');
+  const exec = t.status === 'ICO_FINAL';
+  if (!ICO_CAN_WORK.includes(t.status) && !exec) throw new WorkflowError('ตั๋วนี้ไม่ได้อยู่ในขั้นตอนที่ ICO บันทึกงานได้');
+  if (exec && send) throw new WorkflowError('งานนี้อนุมัติครบแล้ว ไม่ต้องส่ง ITL ซ้ำ — บันทึกความคืบหน้า แล้วปิดงานเมื่อเสร็จ');
   if (!clean(input.staff_name) || !clean(input.action_detail)) throw new WorkflowError('กรุณาระบุชื่อเจ้าหน้าที่และการให้บริการ');
 
   const now = iso(ctx);
   const servicePatch = workPatch(input, 'ICO', ctx);
+  if (exec) {
+    // อนุมัติครบแล้ว: อัปเดตรายละเอียด/ค่าใช้จ่ายได้ (เช่น ระหว่างรอ PR / อะไหล่) สถานะงานคงเดิม
+    return {
+      servicePatch,
+      logs: [{ ticket_no: t.ticket_no, step_name: 'ICT_ACTION', status: 'DRAFT', action_by: clean(input.staff_name), comment: 'ICO อัปเดตความคืบหน้า (หลังอนุมัติ)' }],
+    };
+  }
   const newStatus: TicketStatus = send ? 'ITL_WAIT' : ['OPEN', 'MGR_WAIT'].includes(t.status) ? 'ICO_WORK' : t.status;
   const ticketPatch: Partial<Ticket> = send
     ? { status: newStatus, ico_submitted_at: now }
@@ -202,6 +240,7 @@ export function icoSaveWork(t: Ticket, svc: TicketService | null, input: WorkInp
       staff_name: clean(input.staff_name), job_category: input.job_category || '', asset_id: normAsset(input.asset_id) || '',
       inspection_detail: input.inspection_detail || '', action_detail: input.action_detail || '',
       spare_parts: input.spare_parts_detail || '', repair_cost: input.repair_cost || 0,
+      cost_estimate_min: servicePatch.cost_estimate_min ?? '', cost_estimate_max: servicePatch.cost_estimate_max ?? '',
       finish_date: input.finish_date || '', priority: input.priority ?? 'NORMAL',
     }),
   };
@@ -309,12 +348,16 @@ export interface CloseInput {
   summary?: string;
   result?: CloseResult | '';
   finish_date?: string | null;
+  /** ค่าใช้จ่ายจริงที่กรอกตอนปิดงาน (undefined = ไม่แก้ค่าเดิม) */
+  repair_cost?: number | null;
   /** ค่าฟอร์มงาน ICO ที่แก้ไขพร้อมกัน (ต้นฉบับเรียก saveServiceData ก่อนปิด) */
   work?: WorkInput;
 }
 export function icoClose(t: Ticket, svc: TicketService | null, input: CloseInput, ctx: Ctx): Transition {
-  if (t.status !== 'ICO_FINAL') throw new WorkflowError('ปิดงานได้เฉพาะงานที่ IT Manager อนุมัติแล้ว (รอปิดงาน)');
+  if (!CAN_CLOSE.includes(t.status)) throw new WorkflowError('ปิดงานได้เฉพาะงานที่ IT Manager อนุมัติแล้ว');
   const direct = svc?.work_owner === 'ITL';
+  const self = isSelfReported(t);
+  if (input.repair_cost != null && (!Number.isFinite(input.repair_cost) || input.repair_cost < 0)) throw new WorkflowError('ค่าใช้จ่ายจริงไม่ถูกต้อง');
   const summary = clean(input.summary);
   if (!direct && !summary) throw new WorkflowError('กรุณากรอกสรุปผลการดำเนินงานก่อนปิด');
   const today = ctx.now.toISOString().slice(0, 10);
@@ -325,6 +368,7 @@ export function icoClose(t: Ticket, svc: TicketService | null, input: CloseInput
     servicePatch = {
       ...(input.work ? workPatch({ ...input.work, staff_name: input.work.staff_name || staff }, 'ICO', ctx) : {}),
       close_summary: summary, close_result: (input.result as CloseResult) || null, finish_date: finish,
+      ...(input.repair_cost !== undefined ? { repair_cost: input.repair_cost } : {}),
       updated_at: iso(ctx),
     };
   }
@@ -333,18 +377,19 @@ export function icoClose(t: Ticket, svc: TicketService | null, input: CloseInput
     ticketPatch: { status: 'DONE', closed_at: iso(ctx) },
     logs: [{
       ticket_no: t.ticket_no, step_name: 'ICT_ACTION', status: 'DONE', action_by: staff,
-      comment: direct ? 'ICO ปิดงาน Direct ITL หลัง ITM อนุมัติ' : `ปิดงาน — ${summary}`,
+      comment: (direct ? 'ICO ปิดงาน Direct ITL หลัง ITM อนุมัติ' : `ปิดงาน — ${summary}`) + (self ? ' (ICT แจ้งเอง ไม่ส่งแบบประเมิน)' : ''),
     }],
     event: baseEvent(t, ctx, 'DONE', 'CLOSED', 'DONE', {
       staff_name: staff, close_summary: direct ? '' : summary, close_result: input.result || '',
       finish_date: finish, repair_cost: svc?.repair_cost || 0, closed_at: iso(ctx),
-      survey_link: surveyLink(t, ctx),
+      survey_link: self ? '' : surveyLink(t, ctx),
+      survey_required: !self,
     }),
   };
 }
 
 /* ═══════════════ 9) คอมเมนต์ / บันทึกภายในทีม + @mention ═══════════════ */
-const STEP_BY_ROLE = { ICO: 'ICO_CHECK', ITL: 'ITL_APPROVE', ITM: 'IT_MGR_APPROVE' } as const;
+const STEP_BY_ROLE = { ICO: 'ICO_CHECK', ITL: 'ITL_APPROVE', ITM: 'IT_MGR_APPROVE', ADMIN: 'IT_MGR_APPROVE' } as const;
 export function addComment(
   t: Ticket, role: Role, by: string, text: string, internal: boolean, mention: Role | '' | null,
 ): Transition {
@@ -454,9 +499,12 @@ export function availableActions(t: Ticket, svc: TicketService | null) {
     managerCanDecide: MANAGER_CAN_DECIDE.includes(t.status) && !t.mgr_status,
     icoCanWork: ICO_CAN_WORK.includes(t.status) && !direct,
     icoCanDirectForward: ICO_CAN_WORK.includes(t.status) && !svc,
-    icoCanClose: t.status === 'ICO_FINAL',
+    icoCanClose: CAN_CLOSE.includes(t.status),
+    /** อนุมัติครบแล้ว: ICO อัปเดตรายละเอียด/ค่าใช้จ่ายได้โดยไม่ส่งอนุมัติซ้ำ (ระหว่างรอ PR / อะไหล่) */
+    icoCanUpdateApproved: t.status === 'ICO_FINAL' && !direct,
+    isApproved: t.status === 'ICO_FINAL',
     itlCanDecide: t.status === 'ITL_WAIT',
-    itlCanSaveWork: t.status === 'ITL_WAIT' && direct,
+    itlCanSaveWork: (t.status === 'ITL_WAIT' || t.status === 'ICO_FINAL') && direct,
     itmCanDecide: t.status === 'ITM_WAIT',
     itmCanBackToIco: t.status === 'ITM_WAIT' && !direct,
     isDirectItl: direct,

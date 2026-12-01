@@ -61,7 +61,10 @@ export function NotifyBell() {
   function openTicket(no: string) {
     setOpen(false);
     void markRead(unread.filter((l) => l.ticket_no === no));
-    router.push(`${ROLE_PORTAL[user!.role]}?open=${encodeURIComponent(no)}&tab=log`);
+    // ADMIN ไม่มีหน้างานของตัวเอง (หน้าแรกคือ Dashboard) → เปิดในหน้าของบทบาทที่ถูกแท็ก
+    const tagged = unread.find((l) => l.ticket_no === no && l.mentioned_role)?.mentioned_role;
+    const portal = user!.role === 'ADMIN' ? ROLE_PORTAL[tagged && tagged !== 'ADMIN' ? tagged : 'ICO'] : ROLE_PORTAL[user!.role];
+    router.push(`${portal}?open=${encodeURIComponent(no)}&tab=log`);
   }
 
   return (

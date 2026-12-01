@@ -2,8 +2,8 @@
  * Input validation (ฝั่ง client + ใช้ซ้ำใน service layer) — ไม่พึ่ง library ภายนอก
  * หมายเหตุ XSS: React escape ข้อความให้อัตโนมัติ และไม่มีการใช้ dangerouslySetInnerHTML ในโปรเจกต์นี้
  */
-import { ALLOWED_UPLOAD_EXT, MAX_UPLOAD_MB } from '@/lib/constants';
-import type { NewTicketInput } from '@/types';
+import { ALLOWED_UPLOAD_EXT, JOB_CATEGORIES, MAX_UPLOAD_MB } from '@/lib/constants';
+import type { JobCategory, NewTicketInput } from '@/types';
 
 export type Errors<K extends string = string> = Partial<Record<K, string>>;
 
@@ -17,6 +17,7 @@ export function sanitizeText(s: string | null | undefined, max = 2000): string {
 }
 
 export const REQUEST_LABELS = {
+  job_category: 'หัวข้อที่แจ้ง',
   requester_name: 'ชื่อ-นามสกุล',
   department: 'ฝ่าย / แผนก',
   location: 'สถานที่ดำเนินการ',
@@ -38,6 +39,7 @@ export function validateRequest(i: Partial<NewTicketInput>): Errors<RequestField
   if (!e.required_date && isNaN(new Date(i.required_date!).getTime())) e.required_date = 'วันที่ไม่ถูกต้อง';
   if ((i.issue_detail || '').length > 500) e.issue_detail = 'ยาวเกิน 500 ตัวอักษร';
   if ((i.asset_id || '').length > 60) e.asset_id = 'รหัสทรัพย์สินยาวเกินไป';
+  if (i.job_category && !JOB_CATEGORIES.some((c) => c.value === i.job_category)) e.job_category = 'หัวข้อที่แจ้งไม่ถูกต้อง';
   return e;
 }
 
@@ -51,6 +53,7 @@ export function cleanRequest(i: NewTicketInput): NewTicketInput {
     issue_detail: sanitizeText(i.issue_detail, 500),
     requester_email: sanitizeText(i.requester_email, 160).toLowerCase(),
     manager_email: sanitizeText(i.manager_email, 160).toLowerCase(),
+    job_category: JOB_CATEGORIES.some((c) => c.value === i.job_category) ? (i.job_category as JobCategory) : null,
   };
 }
 

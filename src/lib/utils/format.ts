@@ -35,6 +35,16 @@ export function fmtBaht(n?: number | string | null): string {
   return '฿' + v.toLocaleString('th-TH', { maximumFractionDigits: 2 });
 }
 
+/** ค่าใช้จ่ายประมาณการ เช่น "฿500–1,000" หรือ "฿800" (ไม่มี = '') */
+export function fmtEstimate(min?: number | string | null, max?: number | string | null): string {
+  const n = (v?: number | string | null) => (v == null || v === '' ? null : Number(v));
+  const a = n(min), b = n(max);
+  const lo = a ?? b, hi = b ?? a;
+  if (lo == null || isNaN(lo) || hi == null || isNaN(hi)) return '';
+  const f = (v: number) => v.toLocaleString('th-TH', { maximumFractionDigits: 2 });
+  return lo === hi ? `฿${f(lo)}` : `฿${f(lo)}–${f(hi)}`;
+}
+
 export function initials(name?: string | null): string {
   return (name || '?').split(' ').map((w) => w[0] || '').slice(0, 2).join('').toUpperCase() || '?';
 }

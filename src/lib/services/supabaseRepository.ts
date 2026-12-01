@@ -93,7 +93,7 @@ export class SupabaseRepository implements Repository {
     const { data, error } = await this.sb.rpc('create_ticket', { p: {
       requester_name: c.requester_name, department: c.department, location: c.location, required_date: c.required_date,
       asset_id: c.asset_id, issue_detail: c.issue_detail, requester_email: c.requester_email, manager_email: c.manager_email,
-      issue_img_url: c.issue_img_url ?? [], attachment_url: c.attachment_url ?? [],
+      issue_img_url: c.issue_img_url ?? [], attachment_url: c.attachment_url ?? [], job_category: c.job_category ?? null,
     } });
     if (error) rpcFail(error, 'บันทึกคำขอ');
     return data as Ticket;

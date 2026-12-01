@@ -8,6 +8,7 @@ export const MOCK_USERS: Profile[] = [
   { id: 'u-ico-2', display_name: 'สุรชัย แก้วมณี', role: 'ICO', is_active: true, email: 'ico2@nissei.demo' },
   { id: 'u-itl-1', display_name: 'วรพงษ์ ตั้งใจดี', role: 'ITL', is_active: true, email: 'itl@nissei.demo' },
   { id: 'u-itm-1', display_name: 'ประสิทธิ์ มั่นคง', role: 'ITM', is_active: true, email: 'itm@nissei.demo' },
+  { id: 'u-admin-1', display_name: 'ผู้ดูแลระบบ', role: 'ADMIN', is_active: true, email: 'admin@nissei.demo' },
 ];
 
 export interface MockRequester {

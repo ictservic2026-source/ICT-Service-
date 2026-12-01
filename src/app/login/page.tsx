@@ -5,7 +5,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, EyeOff, LogIn } from 'lucide-react';
 import { AuthShell } from '@/components/layout/AuthShell';
 import { Button } from '@/components/ui/Button';
-import { Field, Input } from '@/components/ui/Field';
+import { Checkbox, Field, Input } from '@/components/ui/Field';
+import { getLastLoginEmail, getRememberLogin, setLastLoginEmail, setRememberLogin } from '@/lib/supabase/client';
 import { ROLE_LABEL, ROLE_PORTAL } from '@/lib/constants';
 import { DEMO_PASSWORD } from '@/lib/mock/users';
 import { useServices, useSession } from '@/hooks';
@@ -23,6 +24,10 @@ function LoginForm() {
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [remember, setRemember] = useState(true);
+
+  // เติมอีเมลล่าสุดและตัวเลือกจดจำที่เคยเลือกไว้ (อ่านหลัง mount กัน hydration ไม่ตรง)
+  useEffect(() => { setRemember(getRememberLogin()); const em = getLastLoginEmail(); if (em) setEmail((p) => p || em); }, []);
 
   useEffect(() => { if (user) router.replace(next || ROLE_PORTAL[user.role]); }, [user, next, router]);
 
@@ -30,8 +35,10 @@ function LoginForm() {
     e.preventDefault();
     if (!svc) return;
     setMsg(''); setBusy(true);
+    setRememberLogin(remember);
     try {
       const u = await svc.auth.signIn(email.trim(), pw);
+      setLastLoginEmail(remember ? email.trim() : null);
       setUser(u);
       router.replace(next || ROLE_PORTAL[u.role]);
     } catch (err) {
@@ -56,6 +63,8 @@ function LoginForm() {
             <button type="button" onClick={() => setShow((s) => !s)} aria-label={show ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'} className="absolute top-1/2 right-3 -translate-y-1/2 text-mute hover:text-ink">{show ? <EyeOff className="size-5" /> : <Eye className="size-5" />}</button>
           </div>
         </Field>
+        <Checkbox label={<>จดจำการเข้าสู่ระบบในเครื่องนี้<span className="block text-xs text-sub">ไม่ต้องเข้าใหม่ทุกครั้ง · ถ้าใช้คอมร่วมกับคนอื่น ไม่ควรเลือก</span></>}
+          checked={remember} onChange={(e) => setRemember(e.target.checked)} data-testid="remember-login" />
         {msg && <p role="alert" data-testid="login-error" className="rounded-lg bg-[var(--err-bg)] px-3 py-2 text-sm text-[var(--err-fg)]">{msg}</p>}
         <Button type="submit" block size="lg" loading={busy} disabled={!svc}><LogIn className="size-5" />เข้าสู่ระบบ</Button>
         <p className="text-center text-sm"><Link href="/forgot-password" className="text-brand-d hover:underline">ลืมรหัสผ่าน?</Link></p>

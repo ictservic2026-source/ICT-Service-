@@ -10,7 +10,7 @@ import { Badge, StatusBadge, UrgentBadge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { WsBadge } from '@/components/tickets/WorkStatus';
 
-export interface Row { t: DashTicket; bounced: boolean; survey: Survey | null; cost: number | null }
+export interface Row { t: DashTicket; bounced: boolean; survey: Survey | null; cost: number | null; /** ค่าใช้จ่ายประมาณการ (ข้อความ) เมื่อยังไม่มียอดจริง */ estimate?: string }
 type SortKey = 'no' | 'date' | 'req' | 'status' | 'cost';
 
 const statusRank = (s: string) => Object.keys(STATUS_META).indexOf(s);
@@ -46,7 +46,7 @@ export function TicketTable({ rows, master, onOpen, showCost, onSurvey, pageSize
             {showCost && <Th k="cost" className="text-right">ค่าใช้จ่าย</Th>}<Th k="date">วันที่แจ้ง</Th><Th k="req">ต้องการภายใน</Th><Th>ประเมิน</Th>
           </tr></thead>
           <tbody>
-            {view.map(({ t, bounced, survey, cost }) => (
+            {view.map(({ t, bounced, survey, cost, estimate }) => (
               <tr key={t.ticket_no} data-testid="ticket-row" data-no={t.ticket_no} data-status={t.status} data-bounced={bounced || undefined}
                 tabIndex={0} onClick={() => onOpen(t.ticket_no)} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(t.ticket_no); }}
                 className={clsx('cursor-pointer border-b border-line/70 transition hover:bg-brand-pale/60 focus:bg-brand-pale/60 focus:outline-none', bounced && 'bg-[var(--err-bg)]/60')}>
@@ -55,7 +55,7 @@ export function TicketTable({ rows, master, onOpen, showCost, onSurvey, pageSize
                 <td className="max-w-[260px] px-3 py-3"><p className="line-clamp-2 text-[13px] text-sub">{t.issue_detail}</p></td>
                 <td className="px-3 py-3 text-xs whitespace-nowrap">{t.job_category ?? <span className="text-mute">—</span>}{t.work_owner === 'ITL' && <Badge tone="orange" className="ml-1.5">Direct ITL</Badge>}</td>
                 <td className="px-3 py-3"><div className="flex flex-col items-start gap-1"><StatusBadge status={t.status} bounced={bounced} short /><WsBadge master={master} code={t.work_status} small /></div></td>
-                {showCost && <td className="num px-3 py-3 text-right whitespace-nowrap">{cost != null && cost > 0 ? fmtBaht(cost) : <span className="text-mute">—</span>}</td>}
+                {showCost && <td className="num px-3 py-3 text-right whitespace-nowrap">{cost != null && cost > 0 ? fmtBaht(cost) : estimate ? <span className="text-sub" title="ค่าใช้จ่ายประมาณการ ยังไม่ใช่ยอดจริง">≈ {estimate}</span> : <span className="text-mute">—</span>}</td>}
                 <td className="px-3 py-3 text-xs whitespace-nowrap text-sub">{fmtShortDate(t.request_date)}</td>
                 <td className="px-3 py-3 text-xs whitespace-nowrap text-sub">{t.required_date ? fmtShortDate(t.required_date) : <span className="text-mute">—</span>}</td>
                 <td className="px-3 py-3 whitespace-nowrap">

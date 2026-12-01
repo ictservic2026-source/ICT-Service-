@@ -16,6 +16,14 @@ run "$here/../migrations/003_service_asset_id.sql"
 run "$here/../migrations/003_service_asset_id.sql"       # รันซ้ำได้
 run "$here/../migrations/004_allow_same_manager_email.sql"
 run "$here/../migrations/004_allow_same_manager_email.sql"   # รันซ้ำได้
+run "$here/../migrations/005_admin_role.sql"
+run "$here/../migrations/005_admin_role.sql"                 # รันซ้ำได้
+run "$here/../migrations/006_cost_estimate.sql"
+run "$here/../migrations/006_cost_estimate.sql"              # รันซ้ำได้
+run "$here/../migrations/007_work_status_pr.sql"
+run "$here/../migrations/007_work_status_pr.sql"             # รันซ้ำได้
+run "$here/../migrations/008_request_category.sql"
+run "$here/../migrations/008_request_category.sql"           # รันซ้ำได้
 out="$(psql -X -v ON_ERROR_STOP=1 -d "$db" -f "$here/02_tests.sql" 2>&1)"
 echo "$out" | grep -E "WARNING|ERROR" || true
 echo "$out" | sed -n '/passed | failed/,/^(/p'

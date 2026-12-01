@@ -72,7 +72,7 @@ export default function LogbookPage() {
   const ariaSort = (k: 'no' | 'age') => (lSort.k === k ? (lSort.dir === 1 ? 'ascending' : 'descending') : 'none') as 'ascending' | 'descending' | 'none';
 
   return (
-    <StaffShell roles={['ICO', 'ITL', 'ITM']} title="สมุดงาน" subtitle="งานเข้า–ออก เส้นทางงาน และค่าใช้จ่าย ในหน้าเดียว" wide>
+    <StaffShell roles={['ICO', 'ITL', 'ITM', 'ADMIN']} title="สมุดงาน" subtitle="งานเข้า–ออก เส้นทางงาน และค่าใช้จ่าย ในหน้าเดียว" wide>
       {error && <p role="alert" className="mb-3 rounded-xl border border-err/40 bg-[var(--err-bg)] p-3 text-sm text-err">โหลดข้อมูลไม่สำเร็จ: {error}</p>}
       {loading || !data ? <PageLoading /> : (
         <div className={clsx(s.root, mono.variable)} data-testid="logbook">
@@ -183,7 +183,7 @@ export default function LogbookPage() {
                             <td>{r.t.issue_detail}<span className={s.sub}>{r.t.department} · {r.t.requester_name}</span></td>
                             <td className={s.nowrap}><span className={s.dot} style={{ background: r.station ? STATION_COLOR[r.station] : 'var(--rule)' }} />{stationOf(r.station)?.label}</td>
                             <td className={clsx(s.mono, s.nowrap)}>{r.age} วัน</td>
-                            <td className={clsx(s.mono, s.r)}>{fmtB(r.cost)}</td>
+                            <td className={clsx(s.mono, s.r)} title={r.estimate ? 'ค่าใช้จ่ายประมาณการ ยังไม่ใช่ยอดจริง' : undefined}>{r.estimate ? `≈ ${r.estimate}` : fmtB(r.cost)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -336,7 +336,7 @@ function Detail({ r, star, svc, onStar, onCopy, onFull, onClose }: {
     ['ประเภทงาน', r.t.job_category ? (r.t.job_category === 'Other' ? 'อื่นๆ' : r.t.job_category) : 'ยังไม่ระบุ'],
     ['ความเร่งด่วน', r.t.priority === 'URGENT' ? 'ด่วน' : r.t.priority ? 'ปกติ' : 'ยังไม่ระบุ'],
     ['รหัสทรัพย์สิน', r.t.asset_id || '—'],
-    ['ค่าใช้จ่าย', fmtB(r.cost)],
+    ['ค่าใช้จ่าย', r.estimate ? `ยังไม่มียอดจริง · ประมาณการ ${r.estimate}` : fmtB(r.cost)],
     ['ปิดงาน', r.closed ? thShort(r.closed) : 'ยังไม่ปิด'],
   ];
   return (

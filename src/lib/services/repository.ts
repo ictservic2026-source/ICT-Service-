@@ -18,7 +18,10 @@ export type TokenKind = 'approve' | 'survey' | 'track';
 export interface PublicTicketView {
   ticket: Ticket;
   /** เฉพาะ survey / track */
-  service: Pick<TicketService, 'staff_name' | 'action_detail' | 'finish_date' | 'work_owner'> | null;
+  service: (Pick<TicketService, 'staff_name' | 'action_detail' | 'finish_date' | 'work_owner' | 'work_status'>
+    & Partial<Pick<TicketService, 'work_status_note' | 'work_status_at'>>
+    /** migration 009: ชื่อ/ไอคอน/สี/หมวดของสถานะจาก work_status_master (ก่อนรัน 009 จะไม่มีค่านี้) */
+    & { work_status_info?: Partial<WorkStatusMaster> | null }) | null;
   /** เฉพาะ track — ไม่รวม COMMENT / INTERNAL_NOTE */
   logs: TicketLog[];
   survey: Pick<Survey, 'score_total' | 'created_at'> | null;

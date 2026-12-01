@@ -1,0 +1,34 @@
+# dependencies
+node_modules/
+
+# Next.js build output
+.next/
+.next-mock/
+out/
+next-env.d.ts.bak
+
+# TypeScript
+*.tsbuildinfo
+
+# env files (keep .env.example only)
+.env
+.env*.local
+.env.development
+.env.production
+
+# logs / OS
+npm-debug.log*
+*.log
+.DS_Store
+Thumbs.db
+
+# Vercel
+.vercel/
+
+# local tool settings
+.claude/settings.local.json
+
+# ไม่ขึ้น Git: ข้อมูลจริงที่ใช้ย้ายระบบ (มีชื่อ/อีเมลพนักงาน), ไฟล์สำรอง/ม็อกอัป, ค่าตั้งของเครื่องมือ
+data-migration/
+design-mockups/
+.claude/

@@ -8,11 +8,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeftRight, Check, ChevronDown, CircleAlert, Copy, CornerUpLeft, Link2, Save, Send, Undo2, XCircle } from 'lucide-react';
 import type { CloseResult, CommentRead, Role, Ticket, TicketLog } from '@/types';
 import { CLOSE_RESULTS } from '@/lib/constants';
-import { fmtBaht, fmtDate, fmtDateTime, toArray } from '@/lib/utils/format';
+import { fmtBaht, fmtDate, fmtDateTime, fmtEstimate, toArray } from '@/lib/utils/format';
 import * as W from '@/lib/workflow/machine';
 import type { ActionResult } from '@/lib/services/ticketActions';
 import { useConfirm, useSession, useSnapshot, useToast } from '@/hooks';
 import { Modal } from '@/components/ui/Modal';
+import { X as XIcon } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Tabs } from '@/components/ui/Tabs';
 import { StatusBadge, UrgentBadge, Badge } from '@/components/ui/Badge';
@@ -26,18 +27,21 @@ import { readReceipts, unreadNotifications } from '@/lib/notifications';
 import { SurveyBody } from './SurveyDetail';
 import { WorkStatusBar } from './WorkStatus';
 import { CaseDocButton } from '@/components/CaseDocs';
-import { WorkForm, WorkView, toWorkInput, workMissing, workStateFrom, workSummary, type WorkFormState } from './WorkForm';
+import { StaffSignature } from './StaffSignature';
+import { WorkForm, WorkView, estimateError, toWorkInput, workMissing, workStateFrom, workSummary, type WorkFormState } from './WorkForm';
 
 type Tab = 'req' | 'work' | 'results' | 'log';
 
-export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
+export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
   ticketNo: string; portal: Role; onClose: () => void; initialTab?: Tab;
+  /** แสดงเป็นแผงด้านขวาของหน้างาน (จอกว้าง) แทนหน้าต่างลอย — เนื้อหาและปุ่มเหมือนกันทุกอย่าง */
+  inline?: boolean;
 }) {
   const { user } = useSession();
   const { snapshot, services, refresh, loading } = useSnapshot();
   const toast = useToast();
   const confirm = useConfirm();
-  const [tab, setTab] = useState<Tab>(initialTab ?? 'req');
+  const [tab, setTab] = useState<Tab>(initialTab ?? (inline ? 'work' : 'req'));
   const [busy, setBusy] = useState(false);
   const [reads, setReads] = useState<CommentRead[]>([]);
   const [decision, setDecision] = useState('');
@@ -45,7 +49,7 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
   const [openFU, setOpenFU] = useState<string | null>(null);
   const [form, setForm] = useState<WorkFormState | null>(null);
   const [formErr, setFormErr] = useState<Partial<Record<keyof WorkFormState, string>>>({});
-  const [close, setClose] = useState({ summary: '', result: '' as CloseResult | '', finish: new Date().toISOString().slice(0, 10) });
+  const [close, setClose] = useState({ summary: '', result: '' as CloseResult | '', finish: new Date().toISOString().slice(0, 10), cost: '' });
 
   const ticket: Ticket | undefined = snapshot?.tickets.find((t) => t.ticket_no === ticketNo);
   const svc = useMemo(() => snapshot?.services.find((s) => s.ticket_no === ticketNo) ?? null, [snapshot, ticketNo]);
@@ -56,11 +60,15 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
   const survey = snapshot?.surveys.find((s) => s.ticket_no === ticketNo) ?? null;
   const master = snapshot?.workStatus ?? [];
   const me = user?.display_name ?? '';
+  // ลายเซ็นประจำตัว: แนบไปกับการส่งต่อ (ICO) / อนุมัติ (ITL, ITM) เพื่อวางบนใบงาน PDF
+  const [mySig, setMySig] = useState<string | null>(null);
+  const [sigOn, setSigOn] = useState(true);
+  const sig = sigOn ? mySig : null;
 
   // ฟอร์มงานเริ่มต้นจากข้อมูลที่บันทึกไว้ — โหลดใหม่เฉพาะเมื่อเปลี่ยนตั๋ว/มี service เปลี่ยน
   const svcStamp = svc?.updated_at ?? '';
-  useEffect(() => { setForm(workStateFrom(svc, me, ticket?.asset_id)); setFormErr({}); setDecision(''); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [ticketNo, svcStamp, me]);
-  useEffect(() => { setOpenFU(null); setTab(initialTab ?? 'req'); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [ticketNo]);
+  useEffect(() => { setForm(workStateFrom(svc, me, ticket?.asset_id, ticket?.job_category)); setFormErr({}); setDecision(''); setClose((c) => ({ ...c, cost: svc?.repair_cost != null && Number(svc.repair_cost) > 0 ? String(svc.repair_cost) : '' })); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [ticketNo, svcStamp, me]);
+  useEffect(() => { setOpenFU(null); setTab(initialTab ?? (inline ? 'work' : 'req')); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [ticketNo]);
 
   // read receipts: โหลดและทำเครื่องหมาย "อ่านแล้ว" เมื่อเปิดแท็บประวัติ
   const logIds = logs.map((l) => l.id).join(',');
@@ -83,7 +91,8 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
 
   if (!user || !services) return null;
   if (!ticket) {
-    return <Modal open onClose={onClose} title={ticketNo} size="sm">{loading ? <PageLoading /> : <p className="py-6 text-center text-sm text-mute">ไม่พบรายการ {ticketNo}</p>}</Modal>;
+    const body = loading ? <PageLoading /> : <p className="py-6 text-center text-sm text-mute">ไม่พบรายการ {ticketNo}</p>;
+    return inline ? <section className="rounded-2xl border border-line bg-surface p-5 shadow-card">{body}</section> : <Modal open onClose={onClose} title={ticketNo} size="sm">{body}</Modal>;
   }
 
   const A = W.availableActions(ticket, svc);
@@ -93,7 +102,7 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
   const lastBack = [...logs].reverse().find((l) => l.status === 'BACK_TO_ICO' || l.status === 'BACK_TO_ITL');
 
   // สิทธิ์แก้ไขฟอร์มงานตาม portal
-  const icoEdit = portal === 'ICO' && A.icoCanWork;
+  const icoEdit = portal === 'ICO' && (A.icoCanWork || A.icoCanUpdateApproved);
   const itlEdit = portal === 'ITL' && A.itlCanSaveWork;
   const formEditable = icoEdit || itlEdit;
   const canSetStatus = !!svc && ((portal === 'ICO' && !A.isDirectItl) || (portal === 'ITL') || portal === 'ITM');
@@ -102,7 +111,9 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
   const surveyUrl = ticket.survey_token ? `${origin}/survey/${ticket.survey_token}` : '';
   // ลิงก์ให้เจ้าหน้าที่ส่งตามงาน (LINE / Teams / อีเมล) — อนุมัติ: ตอนรอหัวหน้าตัดสิน · ประเมิน: หลังปิดงานแล้วผู้แจ้งยังไม่ประเมิน
   const approveUrl = A.managerCanDecide && ticket.approve_token ? `${origin}/approve/${ticket.approve_token}` : '';
-  const needSurvey = ticket.status === 'DONE' && !!surveyUrl && !survey && ticket.survey_score == null;
+  const selfReported = W.isSelfReported(ticket);
+  const estimate = W.costEstimateOf(svc);
+  const needSurvey = ticket.status === 'DONE' && !selfReported && !!surveyUrl && !survey && ticket.survey_score == null;
   const followUps = [
     ...(approveUrl ? [{
       key: 'approve', title: 'รอหัวหน้างานอนุมัติ — ส่งลิงก์ตามได้', to: ticket.manager_email, url: approveUrl,
@@ -150,6 +161,8 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
     if (!form.staff_name.trim()) e.staff_name = 'กรุณาระบุชื่อเจ้าหน้าที่';
     if (!form.action_detail.trim()) e.action_detail = 'กรุณาระบุการให้บริการ';
     if (form.repair_cost && (!Number.isFinite(Number(form.repair_cost)) || Number(form.repair_cost) < 0)) e.repair_cost = 'ค่าใช้จ่ายไม่ถูกต้อง';
+    const estErr = estimateError(form);
+    if (estErr) e.cost_estimate_min = estErr;
     setFormErr(e);
     if (Object.keys(e).length) {
       setTab('work'); toast.error(Object.values(e)[0]!);
@@ -162,9 +175,10 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
 
   const icoSave = (send: boolean) => async () => {
     if (!form || !validateForm()) return;
-    if (send && !(await confirm({ title: 'ส่งต่อให้ ITL ตรวจสอบ?', message: 'หลังส่งแล้วจะแก้ไขรายละเอียดงานไม่ได้จนกว่า ITL/ITM จะตีกลับ', confirmText: 'ส่งต่อ ITL' }))) return;
-    await run(() => services.actions.icoSave(ticket.ticket_no, toWorkInput(form), send, form.files),
-      send ? 'ส่งต่อ ITL เรียบร้อย' : 'บันทึกร่างแล้ว');
+    if (send && !(await confirm({ title: 'ส่งต่อให้ ITL ตรวจสอบ?', confirmText: 'ส่งต่อ ITL',
+      message: 'หลังส่งแล้วจะแก้ไขรายละเอียดงานไม่ได้จนกว่า ITL/ITM จะตีกลับ หรือ IT Manager อนุมัติ (งานขอซื้อ / รออะไหล่ ดำเนินการต่อได้หลังอนุมัติ)' }))) return;
+    await run(() => services.actions.icoSave(ticket.ticket_no, toWorkInput(form), send, form.files, sig),
+      send ? 'ส่งต่อ ITL เรียบร้อย' : A.isApproved ? 'บันทึกความคืบหน้าแล้ว' : 'บันทึกร่างแล้ว', send || !A.isApproved);
   };
   const icoDirect = async () => {
     if (!(await confirm({ title: 'ส่งต่อให้ ITL ดำเนินการโดยตรง?', message: 'ICO จะไม่บันทึกรายละเอียดงาน — ITL เป็นผู้ดำเนินการเองและ ICO ปิดงานหลัง ITM อนุมัติ', confirmText: 'ส่งตรง ITL' }))) return;
@@ -172,8 +186,22 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
   };
   const icoClose = async () => {
     if (!A.isDirectItl && !close.summary.trim()) { toast.error('กรุณากรอกสรุปผลการดำเนินงานก่อนปิด'); setTab('work'); return; }
-    if (!(await confirm({ title: 'ยืนยันปิดงาน?', message: 'ระบบจะส่งลิงก์แบบประเมินความพึงพอใจให้ผู้แจ้ง', confirmText: 'ปิดงาน' }))) return;
-    await run(() => services.actions.icoClose(ticket.ticket_no, { staff: me, summary: close.summary, result: close.result, finish_date: close.finish }), 'ปิดงานเรียบร้อย');
+    const costTxt = close.cost.trim();
+    if (costTxt && (!Number.isFinite(Number(costTxt)) || Number(costTxt) < 0)) { toast.error('ค่าใช้จ่ายจริงไม่ถูกต้อง'); setTab('work'); return; }
+    const noActual = estimate && !(Number(costTxt) > 0) && !W.hasActualCost(svc);
+    const actual = Number(costTxt) > 0 ? Number(costTxt) : Number(svc?.repair_cost) || 0;
+    const over = estimate && actual > estimate.max;
+    const ws = svc?.work_status ? master.find((w) => w.code === svc.work_status) : null;
+    const stillWaiting = ws && (ws.category === 'PROCUREMENT' || ws.category === 'WAITING');
+    const msg = [
+      stillWaiting ? `สถานะหน้างานยังเป็น "${ws.name_th}" — งานเสร็จแล้วจริงหรือไม่?` : '',
+      over && estimate ? `ค่าใช้จ่ายจริง ${fmtBaht(actual)} เกินที่ประมาณการไว้ (${fmtEstimate(estimate.min, estimate.max)})` : '',
+      selfReported ? 'งานที่ ICT แจ้งเอง — ระบบจะไม่ส่งแบบประเมิน' : 'ระบบจะส่งลิงก์แบบประเมินความพึงพอใจให้ผู้แจ้ง',
+      noActual && estimate ? `งานนี้ประมาณการไว้ ${fmtEstimate(estimate.min, estimate.max)} แต่ยังไม่ได้กรอกค่าใช้จ่ายจริง — ยอดนี้จะไม่ถูกนับใน Dashboard จนกว่าจะกรอก` : '',
+    ].filter(Boolean).join(' · ');
+    if (!(await confirm({ title: 'ยืนยันปิดงาน?', message: msg, confirmText: 'ปิดงาน', tone: noActual || over || stillWaiting ? 'warn' : undefined }))) return;
+    const repair_cost = A.isDirectItl ? undefined : costTxt ? Number(costTxt) : (W.hasActualCost(svc) ? null : undefined);
+    await run(() => services.actions.icoClose(ticket.ticket_no, { staff: me, summary: close.summary, result: close.result, finish_date: close.finish, repair_cost }), 'ปิดงานเรียบร้อย');
   };
   const itlSave = async () => {
     if (!form || !validateForm()) return;
@@ -181,13 +209,13 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
   };
   const itlDecide = (a: W.ItlAction) => async () => {
     if (a === 'BACK_TO_ICO' && !decision.trim()) { toast.error('กรุณาระบุเหตุผลก่อนตีกลับ'); return; }
-    await run(() => services.actions.itlDecide(ticket.ticket_no, a, decision, me), a === 'ITL_APPROVE' ? 'อนุมัติแล้ว — ส่งต่อ IT Manager' : 'ตีกลับให้ ICO แล้ว');
+    await run(() => services.actions.itlDecide(ticket.ticket_no, a, decision, me, sig), a === 'ITL_APPROVE' ? 'อนุมัติแล้ว — ส่งต่อ IT Manager' : 'ตีกลับให้ ICO แล้ว');
   };
   const itmDecide = (a: W.ItmAction) => async () => {
     if (a !== 'ITM_APPROVE' && !decision.trim()) { toast.error('กรุณาระบุเหตุผล'); return; }
     if (a === 'CANCELLED' && !(await confirm({ title: 'ยืนยันยกเลิกงาน?', message: 'การยกเลิกไม่สามารถย้อนกลับได้', confirmText: 'ยกเลิกงาน', tone: 'danger' }))) return;
-    const ok = { ITM_APPROVE: 'อนุมัติแล้ว — ส่งกลับ ICO ปิดงาน', CANCELLED: 'ยกเลิกงานแล้ว', BACK_TO_ITL: 'ตีกลับให้ ITL แล้ว', BACK_TO_ICO: 'ตีกลับให้ ICO แล้ว' }[a];
-    await run(() => services.actions.itmDecide(ticket.ticket_no, a, decision, me), ok);
+    const ok = { ITM_APPROVE: 'อนุมัติแล้ว — ICO ดำเนินการต่อ/ปิดงาน', CANCELLED: 'ยกเลิกงานแล้ว', BACK_TO_ITL: 'ตีกลับให้ ITL แล้ว', BACK_TO_ICO: 'ตีกลับให้ ICO แล้ว' }[a];
+    await run(() => services.actions.itmDecide(ticket.ticket_no, a, decision, me, sig), ok);
   };
 
   const sendChat = async (i: SendInput): Promise<boolean> => {
@@ -197,7 +225,7 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
   };
 
   /* ───── footer ───── */
-  const showDecisionBox = (portal === 'ITL' && A.itlCanDecide) || (portal === 'ITM' && A.itmCanDecide) || (portal === 'ITL' && A.itlCanSaveWork);
+  const showDecisionBox = (portal === 'ITL' && A.itlCanDecide) || (portal === 'ITM' && A.itmCanDecide) || (portal === 'ITL' && A.itlCanSaveWork && !A.isApproved);
   const footer = (
     <div className="flex w-full flex-col gap-3">
       {showDecisionBox && (
@@ -217,11 +245,15 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
             : <span className="inline-flex items-center gap-1 font-medium text-ok"><Check className="size-3.5" aria-hidden />กรอกช่องบังคับครบแล้ว</span>}
         </div>
       )}
+      {user && ((portal === 'ICO' && icoEdit && !A.isApproved) || (portal === 'ITL' && A.itlCanDecide) || (portal === 'ITM' && A.itmCanDecide)) && (
+        <StaffSignature userId={user.id} roleLabel={portal === 'ICO' ? ' ICO ' : portal === 'ITL' ? ' ITL ' : ' IT Manager '}
+          attach={sigOn} onAttach={setSigOn} onUrl={setMySig} />
+      )}
       <div className="flex flex-wrap items-center justify-end gap-2">
         <Button variant="secondary" onClick={onClose}>ปิดหน้าต่าง</Button>
         {portal === 'ICO' && icoEdit && <>
-          <Button variant="secondary" onClick={icoSave(false)} loading={busy} data-testid="btn-save-draft"><Save className="size-4" />บันทึกร่าง</Button>
-          <Button onClick={icoSave(true)} loading={busy} data-testid="btn-send-itl"><Send className="size-4" />บันทึกและส่ง ITL</Button>
+          <Button variant="secondary" onClick={icoSave(false)} loading={busy} data-testid="btn-save-draft"><Save className="size-4" />{A.isApproved ? 'บันทึกความคืบหน้า' : 'บันทึกร่าง'}</Button>
+          {!A.isApproved && <Button onClick={icoSave(true)} loading={busy} data-testid="btn-send-itl"><Send className="size-4" />บันทึกและส่ง ITL</Button>}
         </>}
         {portal === 'ICO' && A.icoCanDirectForward && <Button variant="warn" onClick={icoDirect} loading={busy} data-testid="btn-direct"><ArrowLeftRight className="size-4" />ส่งตรง ITL</Button>}
         {portal === 'ICO' && A.icoCanClose && <Button variant="success" onClick={icoClose} loading={busy} data-testid="btn-close-work"><Check className="size-4" />ปิดงาน</Button>}
@@ -243,7 +275,7 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
   const chatCount = logs.filter((l) => l.status === 'COMMENT' || l.status === 'INTERNAL_NOTE').length;
 
   return (
-    <Modal open onClose={onClose} size="xl" title={<span className="flex items-center gap-2"><span className="num">{ticket.ticket_no}</span><StatusBadge status={ticket.status} bounced={bounced} />{svc?.priority === 'URGENT' && <UrgentBadge />}{A.isDirectItl && <Badge tone="orange">Direct ITL</Badge>}</span>}
+    <Frame inline={inline} onClose={onClose} title={<span className="flex items-center gap-2"><span className="num">{ticket.ticket_no}</span><StatusBadge status={ticket.status} bounced={bounced} />{svc?.priority === 'URGENT' && <UrgentBadge />}{A.isDirectItl && <Badge tone="orange">Direct ITL</Badge>}</span>}
       subtitle={`${ticket.requester_name} · ${ticket.department} · แจ้งเมื่อ ${fmtDateTime(ticket.request_date)}`} footer={footer}>
       <div data-testid="ticket-modal" data-ticket={ticket.ticket_no} data-status={ticket.status}>
         <Stepper status={ticket.status} bounced={bounced} />
@@ -251,7 +283,10 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
           {bounced && <Banner tone="err" icon={<AlertTriangle className="size-4" />} testId="banner-bounce"><b>ถูกตีกลับ — รอ ICO แก้ไข</b>{lastBack?.comment ? <> · เหตุผล: {lastBack.comment}</> : null}{lastBack?.action_by ? <span className="text-mute"> (โดย {lastBack.action_by})</span> : null}</Banner>}
           {bouncedItl && <Banner tone="warn" icon={<AlertTriangle className="size-4" />} testId="banner-bounce-itl"><b>IT Manager ตีกลับให้ ITL แก้ไข</b>{lastBack?.comment ? <> · เหตุผล: {lastBack.comment}</> : null}</Banner>}
           {A.isDirectItl && <Banner tone="info" icon={<Link2 className="size-4" />} testId="banner-direct"><b>งาน Direct ITL</b> — ICO ส่งต่อให้ ITL ดำเนินการโดยตรง ICO ไม่ต้องบันทึกรายละเอียดงาน (ปิดงานได้หลัง ITM อนุมัติ)</Banner>}
-          {svc && (svc.repair_cost ?? 0) > 0 && <Banner tone="info" testId="banner-cost">ค่าใช้จ่ายรวมของงานนี้ <b className="num">{fmtBaht(svc.repair_cost)}</b> · ผู้รับผิดชอบ {svc.work_owner}</Banner>}
+          {svc && W.hasActualCost(svc) && <Banner tone="info" testId="banner-cost">ค่าใช้จ่ายจริงของงานนี้ <b className="num">{fmtBaht(svc.repair_cost)}</b>{estimate ? <span className="text-mute"> · ประมาณการไว้ {fmtEstimate(estimate.min, estimate.max)}</span> : null} · ผู้รับผิดชอบ {svc.work_owner}</Banner>}
+          {svc && !W.hasActualCost(svc) && estimate && <Banner tone="warn" testId="banner-estimate">ค่าใช้จ่ายประมาณการ <b className="num">{fmtEstimate(estimate.min, estimate.max)}</b> · ยังไม่ใช่ยอดจริง (กรอกยอดจริงเมื่อได้ราคา/ใบเสร็จ)</Banner>}
+          {A.isApproved && <Banner tone="info" testId="banner-approved"><b>IT Manager อนุมัติครบแล้ว</b> — ถ้ายังต้องเปิด PR / รออะไหล่ ให้ตั้งสถานะหน้างานไว้ และบันทึกความคืบหน้าได้โดยไม่ต้องส่งอนุมัติซ้ำ แล้วปิดงานเมื่อดำเนินการเสร็จ</Banner>}
+          {selfReported && ['ICO_FINAL', 'DONE'].includes(ticket.status) && <Banner tone="info" testId="banner-self">งานที่ ICT แจ้งเอง — ปิดงานได้โดยไม่ส่งแบบประเมิน</Banner>}
           {portal === 'ICO' && icoEdit && ticket.status === 'ICO_WORK' && !bounced && <></>}
           {followUps.map((f) => {
             const open = openFU === f.key;
@@ -280,8 +315,8 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
         </div>
 
         <Tabs className="mt-4" value={tab} onChange={setTab} tabs={[
-          { id: 'req', label: 'คำขอ' }, { id: 'work', label: 'งานที่ดำเนินการ' }, { id: 'results', label: 'ผลพิจารณา' },
-          { id: 'log', label: 'ประวัติ / ทีม', count: chatCount },
+          { id: 'work', label: 'จัดการงาน' }, { id: 'req', label: 'คำขอ' },
+          { id: 'log', label: 'คุยในทีม / ประวัติ', count: chatCount }, { id: 'results', label: 'ผลพิจารณา' },
         ]} />
 
         <div className="pt-4">
@@ -315,12 +350,15 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
                     <Field label="สรุปผลการดำเนินงาน" required className="sm:col-span-2"><Textarea data-testid="close-summary" rows={3} value={close.summary} onChange={(e) => setClose({ ...close, summary: e.target.value })} /></Field>
                     <Field label="ผลลัพธ์"><Select data-testid="close-result" value={close.result} onChange={(e) => setClose({ ...close, result: e.target.value as CloseResult | '' })}><option value="">— เลือก —</option>{CLOSE_RESULTS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</Select></Field>
                     <Field label="วันที่เสร็จ"><Input type="date" value={close.finish} onChange={(e) => setClose({ ...close, finish: e.target.value })} /></Field>
+                    <Field label="ค่าใช้จ่ายจริง (บาท)" htmlFor="close-cost" hint={estimate ? `ประมาณการไว้ ${fmtEstimate(estimate.min, estimate.max)} · ไม่มีค่าใช้จ่ายให้เว้นว่าง` : 'ไม่มีค่าใช้จ่ายให้เว้นว่าง'}>
+                      <Input id="close-cost" data-testid="close-cost" type="number" min={0} step="0.01" inputMode="decimal" value={close.cost} onChange={(e) => setClose({ ...close, cost: e.target.value })} />
+                    </Field>
                   </div>
                 </div>
               )}
               {A.icoCanClose && portal === 'ICO' && A.isDirectItl && <Banner tone="info">งาน Direct ITL — ปิดงานได้ทันที (ไม่ต้องกรอกสรุป)</Banner>}
               {formEditable && form
-                ? <WorkForm value={form} onChange={setForm} errors={formErr} requesterAsset={ticket.asset_id} />
+                ? <WorkForm value={form} onChange={setForm} errors={formErr} requesterAsset={ticket.asset_id} exec={A.isApproved} />
                 : (portal === 'ICO' && !A.icoCanWork && ticket.status === 'OPEN')
                   ? <p className="py-6 text-center text-sm text-mute">รอหัวหน้างานอนุมัติก่อนจึงจะบันทึกงานได้</p>
                   : <WorkView svc={svc} />}
@@ -340,7 +378,7 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
                 <Result title="ICO" name={ticket.ico_name || svc?.staff_name || null} status={ticket.ico_submitted_at ? 'SUBMITTED' : null} pending="ยังไม่ส่งต่อ" comment={ticket.ico_comment} at={ticket.ico_submitted_at} sig={ticket.ico_sig_url} />
               )}
               <Result title="ITL" name={ticket.itl_name} status={ticket.itl_status} comment={ticket.itl_comment} at={ticket.itl_approved_at} sig={ticket.itl_sig_url} />
-              <Result title="IT Manager" name={ticket.itm_name} status={ticket.itm_status} comment={ticket.itm_comment} at={ticket.itm_approved_at} />
+              <Result title="IT Manager" name={ticket.itm_name} status={ticket.itm_status} comment={ticket.itm_comment} at={ticket.itm_approved_at} sig={ticket.itm_sig_url} />
               {(ticket.status === 'DONE' || ticket.status === 'ICO_FINAL') && (
                 <div className="rounded-xl border border-line p-4 lg:col-span-2" data-testid="survey-box">
                   <h4 className="mb-2 text-sm font-semibold">แบบประเมินความพึงพอใจ</h4>
@@ -367,7 +405,28 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab }: {
           )}
         </div>
       </div>
-    </Modal>
+    </Frame>
+  );
+}
+
+/** หน้าต่างใบงาน: Modal (ค่าเริ่มต้น) หรือแผงในหน้า (inline) — header / เนื้อหาเลื่อนได้ / footer ปุ่มติดล่าง */
+function Frame({ inline, onClose, title, subtitle, footer, children }: {
+  inline?: boolean; onClose: () => void; title: React.ReactNode; subtitle?: React.ReactNode; footer?: React.ReactNode; children: React.ReactNode;
+}) {
+  if (!inline) return <Modal open onClose={onClose} size="xl" title={title} subtitle={subtitle} footer={footer}>{children}</Modal>;
+  return (
+    <section aria-label="ใบงาน" data-testid="ticket-panel"
+      className="sticky top-[76px] flex max-h-[calc(100dvh-96px)] min-h-[420px] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+      <header className="flex items-start gap-3 border-b border-line px-5 py-3.5">
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-lg font-semibold text-ink">{title}</h2>
+          {subtitle && <div className="mt-0.5 truncate text-sm text-sub">{subtitle}</div>}
+        </div>
+        <button type="button" onClick={onClose} aria-label="ปิดใบงาน" data-testid="panel-close" className="rounded-lg p-1.5 text-sub hover:bg-surface-3 hover:text-ink"><XIcon className="size-5" /></button>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+      {footer && <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-surface-2 px-5 py-3">{footer}</footer>}
+    </section>
   );
 }
 

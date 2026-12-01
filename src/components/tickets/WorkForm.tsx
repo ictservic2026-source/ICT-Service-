@@ -5,7 +5,7 @@ import { ChevronDown } from 'lucide-react';
 import type { JobCategory, Priority, TicketService } from '@/types';
 import type { WorkInput } from '@/lib/workflow/machine';
 import { JOB_CATEGORIES, PRIORITIES } from '@/lib/constants';
-import { fmtBaht, fmtDate } from '@/lib/utils/format';
+import { fmtBaht, fmtDate, fmtEstimate } from '@/lib/utils/format';
 import { Field, Input, Select, Textarea } from '@/components/ui/Field';
 import { KV } from '@/components/ui/Card';
 import { FileInput } from '@/components/forms/FileInput';
@@ -14,23 +14,27 @@ import { Attachments } from './Attachments';
 export interface WorkFormState {
   staff_name: string; received_date: string; job_category: JobCategory | ''; priority: Priority; asset_id: string;
   inspection_detail: string; action_detail: string; spare_parts_detail: string; repair_cost: string;
+  cost_estimate_min: string; cost_estimate_max: string;
   finish_date: string; recommendations: string; additional_notes: string; files: File[];
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** ticketAsset = รหัสที่ผู้แจ้งกรอก ใช้เป็นค่าเริ่มต้นจนกว่าเจ้าหน้าที่จะบันทึกค่าของตัวเอง */
-export function workStateFrom(svc: TicketService | null, staff: string, ticketAsset?: string | null): WorkFormState {
+/** ticketCat = หัวข้อที่ผู้แจ้งเลือกตอนแจ้งงาน (migration 008) ใช้เป็นค่าเริ่มต้นของประเภทงาน — ICO แก้ทับได้ */
+export function workStateFrom(svc: TicketService | null, staff: string, ticketAsset?: string | null, ticketCat?: JobCategory | null): WorkFormState {
   return {
     staff_name: svc?.staff_name || staff,
     received_date: svc?.received_date || today(),
-    job_category: svc?.job_category || '',
+    job_category: svc?.job_category || ticketCat || '',
     priority: svc?.priority || 'NORMAL',
     asset_id: svc?.asset_id || (ticketAsset ?? '').trim().toUpperCase(),
     inspection_detail: svc?.inspection_detail || '',
     action_detail: svc?.action_detail || '',
     spare_parts_detail: svc?.spare_parts_detail || '',
     repair_cost: svc?.repair_cost != null ? String(svc.repair_cost) : '',
+    cost_estimate_min: svc?.cost_estimate_min != null ? String(svc.cost_estimate_min) : '',
+    cost_estimate_max: svc?.cost_estimate_max != null && svc.cost_estimate_max !== svc.cost_estimate_min ? String(svc.cost_estimate_max) : '',
     finish_date: svc?.finish_date || '',
     recommendations: svc?.recommendations || '',
     additional_notes: svc?.additional_notes || '',
@@ -40,7 +44,9 @@ export function workStateFrom(svc: TicketService | null, staff: string, ticketAs
 
 export function toWorkInput(s: WorkFormState): WorkInput {
   const cost = s.repair_cost.trim() === '' ? null : Math.max(0, Number(s.repair_cost));
+  const est = (v: string) => (v.trim() === '' || !Number.isFinite(Number(v)) ? null : Number(v));
   return {
+    cost_estimate_min: est(s.cost_estimate_min), cost_estimate_max: est(s.cost_estimate_max),
     staff_name: s.staff_name, received_date: s.received_date || null, job_category: s.job_category,
     priority: s.priority, asset_id: s.asset_id, inspection_detail: s.inspection_detail, action_detail: s.action_detail,
     spare_parts_detail: s.spare_parts_detail, repair_cost: Number.isFinite(cost as number) ? cost : null,
@@ -49,7 +55,7 @@ export function toWorkInput(s: WorkFormState): WorkInput {
 }
 
 /** ฟอร์มบันทึกงาน (ICO / Direct ITL) — ฟิลด์ตามฟอร์มเดิมใน admin-ico.js */
-export function WorkForm({ value, onChange, errors, requesterAsset }: { value: WorkFormState; onChange: (v: WorkFormState) => void; errors?: Partial<Record<keyof WorkFormState, string>>; requesterAsset?: string | null }) {
+export function WorkForm({ value, onChange, errors, requesterAsset, exec }: { value: WorkFormState; onChange: (v: WorkFormState) => void; errors?: Partial<Record<keyof WorkFormState, string>>; requesterAsset?: string | null; /** อนุมัติครบแล้ว (ICO_FINAL) — แก้ต่อได้ระหว่างรอ PR / อะไหล่ */ exec?: boolean }) {
   const set = <K extends keyof WorkFormState>(k: K, v: WorkFormState[K]) => onChange({ ...value, [k]: v });
   const extraCount = [value.spare_parts_detail, value.recommendations, value.additional_notes].filter((x) => x.trim()).length + (value.files.length ? 1 : 0);
   const [moreOpen, setMoreOpen] = useState(extraCount > 0);
@@ -96,8 +102,23 @@ export function WorkForm({ value, onChange, errors, requesterAsset }: { value: W
       </FormSection>
 
       <FormSection n={3} title="ค่าใช้จ่ายและวันที่เสร็จ">
+        {exec && (
+          <p className="mb-3 rounded-xl border border-line bg-surface-2 px-3 py-2 text-sm text-sub" data-testid="wf-exec-note">
+            อนุมัติครบแล้ว — อัปเดตรายละเอียดและค่าใช้จ่ายจริงได้เรื่อย ๆ ระหว่างรอ PR / อะไหล่ ไม่ต้องส่งอนุมัติซ้ำ
+          </p>
+        )}
         <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-          <Field label="ค่าใช้จ่าย (บาท)" htmlFor="wf-cost" error={errors?.repair_cost} hint="ไม่มีค่าใช้จ่ายให้เว้นว่าง"><Input id="wf-cost" data-testid="wf-cost" type="number" min={0} step="0.01" inputMode="decimal" invalid={!!errors?.repair_cost} value={value.repair_cost} onChange={(e) => set('repair_cost', e.target.value)} /></Field>
+          <Field label={<>ค่าใช้จ่ายประมาณการ (บาท) <span className="text-xs font-normal text-mute">ไม่บังคับ</span></>} htmlFor="wf-est-min" error={errors?.cost_estimate_min}
+            hint="ยังไม่รู้ราคาจริง เช่น รอใบเสนอราคา · ใส่ช่องเดียวได้">
+            <div className="flex items-center gap-2">
+              <Input id="wf-est-min" data-testid="wf-est-min" type="number" min={0} step="0.01" inputMode="decimal" placeholder="ต่ำสุด" aria-label="ประมาณการต่ำสุด"
+                invalid={!!errors?.cost_estimate_min} value={value.cost_estimate_min} onChange={(e) => set('cost_estimate_min', e.target.value)} />
+              <span className="text-mute" aria-hidden>–</span>
+              <Input id="wf-est-max" data-testid="wf-est-max" type="number" min={0} step="0.01" inputMode="decimal" placeholder="สูงสุด" aria-label="ประมาณการสูงสุด"
+                invalid={!!errors?.cost_estimate_min} value={value.cost_estimate_max} onChange={(e) => set('cost_estimate_max', e.target.value)} />
+            </div>
+          </Field>
+          <Field label="ค่าใช้จ่ายจริง (บาท)" htmlFor="wf-cost" error={errors?.repair_cost} hint="ใส่เมื่อรู้ยอดจริง · ไม่มีค่าใช้จ่ายให้เว้นว่าง"><Input id="wf-cost" data-testid="wf-cost" type="number" min={0} step="0.01" inputMode="decimal" invalid={!!errors?.repair_cost} value={value.repair_cost} onChange={(e) => set('repair_cost', e.target.value)} /></Field>
           <Field label="วันที่เสร็จ" htmlFor="wf-fin"><Input id="wf-fin" type="date" value={value.finish_date} onChange={(e) => set('finish_date', e.target.value)} /></Field>
         </div>
       </FormSection>
@@ -139,13 +160,25 @@ export function workMissing(s: WorkFormState): { id: string; label: string }[] {
   if (!s.staff_name.trim()) m.push({ id: 'wf-staff', label: 'เจ้าหน้าที่ผู้ดำเนินการ' });
   if (!s.action_detail.trim()) m.push({ id: 'wf-act', label: 'การให้บริการ / วิธีแก้ไข' });
   if (s.repair_cost && (!Number.isFinite(Number(s.repair_cost)) || Number(s.repair_cost) < 0)) m.push({ id: 'wf-cost', label: 'ค่าใช้จ่ายไม่ถูกต้อง' });
+  const estErr = estimateError(s);
+  if (estErr) m.push({ id: 'wf-est-min', label: estErr });
   return m;
+}
+
+/** ตรวจค่าใช้จ่ายประมาณการ: ตัวเลข ≥ 0 และต่ำสุด ≤ สูงสุด */
+export function estimateError(s: Pick<WorkFormState, 'cost_estimate_min' | 'cost_estimate_max'>): string | null {
+  const vals = [s.cost_estimate_min, s.cost_estimate_max].map((v) => v.trim());
+  if (vals.some((v) => v && (!Number.isFinite(Number(v)) || Number(v) < 0))) return 'ค่าใช้จ่ายประมาณการไม่ถูกต้อง';
+  if (vals[0] && vals[1] && Number(vals[0]) > Number(vals[1])) return 'ประมาณการ: ต่ำสุดมากกว่าสูงสุด';
+  return null;
 }
 
 /** สรุปสั้นของสิ่งที่กรอก — แสดงข้างปุ่มบันทึก จะได้ไม่ต้องเลื่อนขึ้นไปเช็ก */
 export function workSummary(s: WorkFormState): string[] {
   const cat = JOB_CATEGORIES.find((c) => c.value === s.job_category)?.label;
-  const cost = s.repair_cost.trim() && Number.isFinite(Number(s.repair_cost)) ? fmtBaht(Number(s.repair_cost)) : 'ไม่มีค่าใช้จ่าย';
+  const est = fmtEstimate(s.cost_estimate_min.trim() || null, s.cost_estimate_max.trim() || null);
+  const cost = s.repair_cost.trim() && Number.isFinite(Number(s.repair_cost)) && Number(s.repair_cost) > 0 ? fmtBaht(Number(s.repair_cost))
+    : est ? `ประมาณ ${est}` : 'ไม่มีค่าใช้จ่าย';
   return [cat ? `ประเภท ${cat}` : 'ยังไม่เลือกประเภท', s.asset_id ? `Asset ${s.asset_id}` : 'ไม่ระบุ Asset', cost, s.priority === 'URGENT' ? 'ด่วน' : 'ปกติ'];
 }
 
@@ -162,7 +195,8 @@ export function WorkView({ svc }: { svc: TicketService | null }) {
       <KV k="ผลการตรวจสอบ" v={svc.inspection_detail} />
       <KV k="การให้บริการ" v={svc.action_detail} />
       <KV k="การแก้ไขเพิ่มเติม" v={svc.spare_parts_detail} />
-      <KV k="ค่าใช้จ่าย" v={fmtBaht(svc.repair_cost)} />
+      <KV k="ค่าใช้จ่ายจริง" v={Number(svc.repair_cost) > 0 ? fmtBaht(svc.repair_cost) : fmtEstimate(svc.cost_estimate_min, svc.cost_estimate_max) ? 'ยังไม่มียอดจริง' : fmtBaht(svc.repair_cost)} />
+      {fmtEstimate(svc.cost_estimate_min, svc.cost_estimate_max) && <KV k="ค่าใช้จ่ายประมาณการ" v={fmtEstimate(svc.cost_estimate_min, svc.cost_estimate_max)} />}
       <KV k="วันที่เสร็จ" v={fmtDate(svc.finish_date)} />
       <KV k="ข้อเสนอแนะ" v={svc.recommendations} />
       <KV k="หมายเหตุ" v={svc.additional_notes} />

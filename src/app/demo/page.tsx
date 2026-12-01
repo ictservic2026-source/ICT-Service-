@@ -52,7 +52,7 @@ export default function DemoPage() {
   const accounts = sv?.auth.demoAccounts?.() ?? [];
 
   return (
-    <StaffShell roles={['ICO', 'ITL', 'ITM']} title="ศูนย์ทดสอบ (Demo)" subtitle="สลับบทบาท ดูอีเมลจำลอง และรีเซ็ตข้อมูล" wide>
+    <StaffShell roles={['ICO', 'ITL', 'ITM', 'ADMIN']} title="ศูนย์ทดสอบ (Demo)" subtitle="สลับบทบาท ดูอีเมลจำลอง และรีเซ็ตข้อมูล" wide>
       {sv?.source !== 'mock' ? <Card><EmptyState title="หน้านี้ใช้ได้เฉพาะโหมด Mock" hint="ตั้ง NEXT_PUBLIC_DATA_SOURCE=mock" /></Card> : (
         <div className="grid gap-4 lg:grid-cols-3" data-testid="demo-hub">
           <div className="space-y-4">
@@ -60,7 +60,7 @@ export default function DemoPage() {
               <CardHeader icon={<UserCog className="size-4" />} title="สลับบทบาท" subtitle="รหัสผ่านทุกบัญชี: demo1234" />
               <ul className="divide-y divide-line">{accounts.map((a) => (
                 <li key={a.id} className="flex items-center gap-3 px-5 py-2.5"><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{a.display_name}</p><p className="truncate text-xs text-mute">{a.email}</p></div>
-                  <Badge tone={a.role === 'ITM' ? 'cyan' : a.role === 'ITL' ? 'orange' : 'purple'}>{ROLE_LABEL[a.role]}</Badge>
+                  <Badge tone={a.role === 'ADMIN' ? 'green' : a.role === 'ITM' ? 'cyan' : a.role === 'ITL' ? 'orange' : 'purple'}>{ROLE_LABEL[a.role]}</Badge>
                   <Button size="sm" variant={user?.id === a.id ? 'ghost' : 'secondary'} disabled={user?.id === a.id} onClick={() => switchTo(a.email)} data-testid={`switch-${a.email.split('@')[0]}`}>{user?.id === a.id ? 'ปัจจุบัน' : 'สลับ'}</Button></li>))}</ul>
             </Card>
             <Card>

@@ -4,6 +4,7 @@
  * (n8n ควรได้ payload เดิมของ Make.com webhook; ส่วนนี้คือตัวอย่างข้อความที่คาดหวัง)
  */
 import type { AutomationEvent, AutomationMessage, Ticket } from '@/types';
+import { isSelfReported } from '@/lib/workflow/machine';
 
 export interface LinkCtx {
   origin: string;
@@ -59,7 +60,7 @@ export function buildMessages(ev: AutomationEvent, t: Ticket, c: LinkCtx): Autom
       m.push({ channel: 'notification', kind: 'STATUS_CHANGE', to: ITM_TEAM, subject: `รออนุมัติขั้นสุดท้าย ${no}`, body: 'ITL ตรวจสอบและอนุมัติแล้ว', statusLabel: 'Notification Sent' });
       break;
     case 'IT_MGR_APPROVE':
-      m.push({ channel: 'notification', kind: 'NOTIFY_ICT', to: ICT_TEAM, subject: `IT Manager อนุมัติ ${no}`, body: 'กรุณาปิดงานและส่งแบบประเมินให้ผู้แจ้ง', statusLabel: 'Notification Sent' });
+      m.push({ channel: 'notification', kind: 'NOTIFY_ICT', to: ICT_TEAM, subject: `IT Manager อนุมัติ ${no}`, body: isSelfReported(t) ? 'ดำเนินการต่อ (ถ้ามี) แล้วปิดงาน — ICT แจ้งเอง ไม่ต้องส่งแบบประเมิน' : 'ดำเนินการต่อ (เปิด PR / รออะไหล่ ถ้ามี) แล้วปิดงาน ระบบจะส่งแบบประเมินให้ผู้แจ้ง', statusLabel: 'Notification Sent' });
       break;
     case 'REJECTED': {
       const toItl = ev.action === 'BACK_TO_ITL';
@@ -71,6 +72,10 @@ export function buildMessages(ev: AutomationEvent, t: Ticket, c: LinkCtx): Autom
       m.push({ channel: 'notification', kind: 'NOTIFY_ICT', to: ICT_TEAM, subject: `งานถูกยกเลิก ${no}`, body: `IT Manager ยกเลิก — ${comment || '-'}`, statusLabel: 'Notification Sent' });
       break;
     case 'DONE':
+      if (isSelfReported(t)) {
+        m.push({ channel: 'email', kind: 'CLOSED_NOTICE', to: t.requester_email, subject: `[ICT] งาน ${no} ดำเนินการเสร็จสิ้น`, body: 'ทีม ICT ปิดงานเรียบร้อยแล้ว (งานที่ ICT แจ้งเอง ไม่มีแบบประเมิน)', statusLabel: 'Email Sent' });
+        break;
+      }
       m.push({ channel: 'email', kind: 'CLOSED_NOTICE', to: t.requester_email, subject: `[ICT] งาน ${no} ดำเนินการเสร็จสิ้น`, body: 'ทีม ICT ปิดงานเรียบร้อยแล้ว ขอความร่วมมือประเมินความพึงพอใจ', links: [{ label: 'ทำแบบประเมิน', href: surveyUrl(t, c) }], statusLabel: 'Evaluation Link Sent' });
       break;
     case 'SURVEY_SUBMITTED':

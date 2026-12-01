@@ -16,7 +16,7 @@ export const V2_GROUPS: { key: GroupKey; label: string; color: string; dark: str
   { key: 'bounce', label: 'ถูกตีกลับ', color: '#DC2626', dark: '#F87171' },
   { key: 'itl', label: 'รอ ITL', color: '#EA580C', dark: '#FB923C' },
   { key: 'itm', label: 'รอ IT MGR', color: '#0891B2', dark: '#22D3EE' },
-  { key: 'final', label: 'รอปิดงาน', color: '#0F766E', dark: '#2DD4BF' },
+  { key: 'final', label: 'อนุมัติแล้ว รอปิดงาน', color: '#0F766E', dark: '#2DD4BF' },
   { key: 'done', label: 'เสร็จสิ้น', color: '#16A34A', dark: '#4ADE80' },
 ];
 
@@ -45,7 +45,7 @@ export function buildDashData(tickets: Ticket[], services: TicketService[], logs
   const svcMap = new Map(services.map((s) => [s.ticket_no, s]));
   const merged: DashTicket[] = tickets.map((t) => {
     const s = svcMap.get(t.ticket_no);
-    return { ...t, job_category: s?.job_category ?? null, priority: s?.priority ?? null, work_status: s?.work_status ?? null, work_owner: s?.work_owner ?? null, staff_name: s?.staff_name ?? null };
+    return { ...t, job_category: s?.job_category ?? t.job_category ?? null, priority: s?.priority ?? null, work_status: s?.work_status ?? null, work_owner: s?.work_owner ?? null, staff_name: s?.staff_name ?? null };
   });
   const bounce = new Map<string, TicketLog>();
   for (const l of [...logs].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id)) {
@@ -92,6 +92,10 @@ export interface DashFilter {
   to: string;
   dept: string;
   cat: string;
+  /** คำค้น: เลขที่งาน / เรื่อง / ผู้แจ้ง / แผนก */
+  q: string;
+  /** ชื่อเจ้าหน้าที่ผู้รับผิดชอบ (ticket_services.staff_name) */
+  staff: string;
   who: '' | 'ICO' | 'ITL';
   priority: '' | 'NORMAL' | 'URGENT';
   /** กรองรายการงาน: '' = ทั้งหมด · pending = ที่ยังไม่ปิด · void = ไม่อนุมัติ/ยกเลิก · หรือกลุ่มขั้นตอน */
@@ -111,7 +115,7 @@ const thShort = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString(
 
 export function defaultFilter(now = new Date()): DashFilter {
   const k = monthKey(now);
-  return { mode: 'month', month: k, month2: k, from: '', to: '', dept: '', cat: '', who: '', priority: '', status: '' };
+  return { mode: 'month', month: k, month2: k, from: '', to: '', dept: '', cat: '', q: '', staff: '', who: '', priority: '', status: '' };
 }
 
 export function getFilterRange(f: DashFilter, now = new Date()): Range {
@@ -180,21 +184,30 @@ export function catKey(v: string | null | undefined): string {
   return k;
 }
 export const CAT_KNOWN = [
-  { key: 'hardware', label: 'Hardware', value: 'Hardware' }, { key: 'software', label: 'Software', value: 'Software' },
-  { key: 'network', label: 'Network', value: 'Network' }, { key: 'other', label: 'อื่นๆ', value: 'Other' },
+  { key: 'hardware', label: 'Hardware', value: 'Hardware' }, { key: 'computer', label: 'Computer', value: 'Computer' },
+  { key: 'accessary', label: 'Accessary', value: 'Accessary' }, { key: 'software', label: 'Software', value: 'Software' },
+  { key: 'network', label: 'Network', value: 'Network' }, { key: 'crossdept.', label: 'Cross Dept.', value: 'Cross Dept.' },
+  { key: 'other', label: 'อื่นๆ', value: 'Other' },
 ] as const;
 
 /* ───────── Context + widgets ───────── */
+/** ข้อความที่คำค้นวิ่งหา — เลขที่งาน / เรื่อง / ผู้แจ้ง / แผนก */
+export const searchText = (t: DashTicket) =>
+  `${t.ticket_no} ${t.issue_detail} ${t.requester_name} ${t.department}`.toLowerCase();
+
 export interface Ctx {
   d: DashData; f: DashFilter; range: Range; hasRange: boolean;
-  pass: (t: DashTicket, skip?: 'date' | 'dept' | 'cat' | 'who' | 'priority') => boolean;
+  pass: (t: DashTicket, skip?: 'date' | 'dept' | 'cat' | 'who' | 'priority' | 'staff') => boolean;
   data: DashTicket[];
 }
 export function makeCtx(d: DashData, f: DashFilter, now = new Date()): Ctx {
   const range = getFilterRange(f, now);
   const hasRange = !!(range.from || range.to);
+  const q = f.q.trim().toLowerCase();
   const pass: Ctx['pass'] = (t, skip) => {
     if (skip !== 'date' && hasRange && !inRange(t.request_date, range)) return false;
+    if (q && !searchText(t).includes(q)) return false;
+    if (skip !== 'staff' && f.staff && t.staff_name !== f.staff) return false;
     if (skip !== 'dept' && f.dept && t.department !== f.dept) return false;
     if (skip !== 'cat' && f.cat && catKey(t.job_category) !== catKey(f.cat)) return false;
     if (skip !== 'who' && f.who && t.work_owner !== f.who) return false;
@@ -238,11 +251,7 @@ export function costRows(c: Ctx): TicketService[] {
     if (!(Number(r.repair_cost) > 0) || !costDateOf(c.d, r)) return false; // ยอด 0 / ว่าง = ไม่มีค่าใช้จ่าย
     if (c.hasRange && !inRange(costDateOf(c.d, r), c.range)) return false;
     const t = c.d.ticketMap.get(r.ticket_no);
-    if (c.f.dept && t?.department !== c.f.dept) return false;
-    if (c.f.cat && catKey(r.job_category) !== catKey(c.f.cat)) return false;
-    if (c.f.who && r.work_owner !== c.f.who) return false;
-    if (c.f.priority && r.priority !== c.f.priority) return false;
-    return true;
+    return !!t && c.pass(t, 'date');
   });
 }
 export function costSummary(c: Ctx) {
@@ -250,6 +259,21 @@ export function costSummary(c: Ctx) {
   const sum = (o?: 'ICO' | 'ITL') => rows.filter((r) => !o || r.work_owner === o).reduce((a, r) => a + (Number(r.repair_cost) || 0), 0);
   const total = sum(), ico = sum('ICO'), itl = sum('ITL');
   return { total, ico, itl, count: rows.length, icoPct: (ico / (total || 1)) * 100, itlPct: (itl / (total || 1)) * 100 };
+}
+
+/** ค่าใช้จ่ายประมาณการของงานที่ยังไม่มียอดจริง (ไม่รวมงานที่ยกเลิก/ไม่อนุมัติ) — แสดงแยก ไม่นับในยอดรวม */
+export function estimateSummary(c: Ctx) {
+  const rows = c.d.services.filter((r) => {
+    const est = costEstimateOf(r);
+    if (!est || hasActualCost(r) || !costDateOf(c.d, r)) return false;
+    const t = c.d.ticketMap.get(r.ticket_no);
+    if (!t || t.status === 'CANCELLED' || t.status === 'REJECTED') return false;
+    if (c.hasRange && !inRange(costDateOf(c.d, r), c.range)) return false;
+    return c.pass(t, 'date');
+  });
+  const min = rows.reduce((a, r) => a + costEstimateOf(r)!.min, 0);
+  const max = rows.reduce((a, r) => a + costEstimateOf(r)!.max, 0);
+  return { count: rows.length, min, max, nos: rows.map((r) => r.ticket_no) };
 }
 
 export function satisfaction(c: Ctx) {
@@ -311,12 +335,18 @@ export function monthRows(c: Ctx, now = new Date()): MonthRow[] {
   return out;
 }
 /** งานที่ฝ่าย ICT แจ้งเอง — ไม่ต้องประเมินตัวเอง จึงไม่นับเป็น "รอประเมิน" (สถานะงานไม่ขึ้นกับแบบประเมินอยู่แล้ว) */
-export const isSelfReported = (t: Pick<DashTicket, 'department'>) => (t.department || '').trim().toUpperCase() === 'ICT';
+export { isSelfReported } from '@/lib/workflow/machine';
+import { costEstimateOf, hasActualCost, isSelfReported } from '@/lib/workflow/machine';
 
 export function svTrack(c: Ctx) {
   const done = c.data.filter((t) => t.status === 'DONE' && (c.d.survey.has(t.ticket_no) || !isSelfReported(t)));
   return { pend: done.filter((t) => !c.d.survey.has(t.ticket_no)), evaluated: done.filter((t) => c.d.survey.has(t.ticket_no)) };
 }
+/** รายชื่อเจ้าหน้าที่ที่มีงานในระบบ (ไว้ทำ dropdown ผู้รับผิดชอบ) */
+export function staffOf(d: DashData): string[] {
+  return [...new Set(d.services.map((s) => s.staff_name).filter((x): x is string => !!x))].sort();
+}
+
 export function departmentsOf(d: DashData): string[] {
   return [...new Set(d.tickets.map((t) => t.department).filter(Boolean))].sort();
 }

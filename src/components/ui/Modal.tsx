@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 import { X } from 'lucide-react';
 
@@ -41,8 +42,9 @@ export function Modal({ open, onClose, title, subtitle, size = 'md', children, f
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useOverlay(open, onClose, ref);
-  if (!open) return null;
-  return (
+  if (!open || typeof document === 'undefined') return null;
+  // portal ไปที่ body: กันหน้าต่างไปติดอยู่ในแถบบน (backdrop-blur ทำให้ fixed อิงกรอบแม่แทนหน้าจอ)
+  return createPortal(
     <div className="anim-fade fixed inset-0 flex items-end justify-center bg-slate-950/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" style={{ zIndex: z }}
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={ref} role="dialog" aria-modal="true" tabIndex={-1}
@@ -58,7 +60,8 @@ export function Modal({ open, onClose, title, subtitle, size = 'md', children, f
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
         {footer && <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-surface-2 px-5 py-3 sm:rounded-b-2xl">{footer}</footer>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -67,8 +70,9 @@ export function Drawer({ open, onClose, title, subtitle, children, width = 'max-
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useOverlay(open, onClose, ref);
-  if (!open) return null;
-  return (
+  if (!open || typeof document === 'undefined') return null;
+  // portal ไปที่ body: กันหน้าต่างไปติดอยู่ในแถบบน (backdrop-blur ทำให้ fixed อิงกรอบแม่แทนหน้าจอ)
+  return createPortal(
     <div className="anim-fade fixed inset-0 flex justify-end bg-slate-950/50" style={{ zIndex: z }}
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <aside ref={ref} role="dialog" aria-modal="true" tabIndex={-1} className={clsx('anim-slide flex h-full w-full flex-col border-l border-line bg-surface shadow-modal', width)}>
@@ -81,6 +85,7 @@ export function Drawer({ open, onClose, title, subtitle, children, width = 'max-
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
       </aside>
-    </div>
+    </div>,
+    document.body,
   );
 }

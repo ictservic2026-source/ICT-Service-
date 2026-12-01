@@ -35,6 +35,19 @@ seed ถูกสร้างโดย "เล่นซ้ำ" workflow machine 
 - Excel: ป้องกัน formula injection (`safeCell`)
 - anon key เท่านั้นในฝั่ง client; ห้ามใส่ service_role
 
+## หน้าของผู้แจ้ง (ไม่ต้องล็อกอิน)
+- แจ้งงาน 3 ขั้น: เลือกหัวข้อ (การ์ด `REQUEST_CATEGORIES`) → รายละเอียด → ตรวจสอบและส่ง
+  หัวข้อที่ผู้แจ้งเลือกเก็บที่ `tickets.job_category` (migration 008) และเป็นค่าเริ่มต้นของประเภทงานในฟอร์ม ICO — ICO แก้ทับได้ที่ `ticket_services.job_category`
+  Dashboard ใช้ของ ICO ก่อน ถ้ายังไม่ระบุจึงใช้หัวข้อที่ผู้แจ้งเลือก (`buildDashData`)
+- คำที่ผู้แจ้งเห็นไม่มีศัพท์ ICO/ITL/ITM: `PUBLIC_STATUS_LABEL` / `PUBLIC_STATUS_NOW` / `PUBLIC_STEPS` (ยุบ ITL + IT Manager เป็นขั้นเดียว = 5 ขั้น)
+- หน้าติดตามเห็น `work_status` ด้วย (รออะไหล่ / รอ PO) — เพิ่มใน `get_public_ticket` (migration 008); บันทึกภายใน/ค่าใช้จ่ายยังถูกกรองที่ฝั่งข้อมูลเหมือนเดิม
+- "งานที่แจ้งจากเครื่องนี้" บนหน้าแรก = `localStorage` (`lib/utils/myTickets.ts`) ไม่ใช่การล็อกอิน การค้นหางานยังต้องใช้เลขที่งานคู่กับอีเมล
+
+## Dashboard (แท็บ)
+- 5 แท็บ: ภาพรวม / รายการงาน / แผนก / ค่าใช้จ่าย / ความพึงพอใจ — การ์ดตัวเลขหลักกดแล้วพาไปแท็บที่เกี่ยวข้อง
+- ตัวกรองทั้งหมดอยู่ใน `DashFilter` และมีผลกับทุกวิดเจ็ตผ่าน `makeCtx().pass()` รวมคำค้น (`q`) และผู้รับผิดชอบ (`staff`)
+- ตัวเลขเฉพาะแท็บ (heatmap แผนก × เดือน, ค่าใช้จ่ายรายเดือน, การกระจายคะแนน) คิดใน `extras()` ของหน้า Dashboard จาก Ctx เดียวกัน
+
 ## Theme / UI
 Tailwind v4 (`@theme inline`) + CSS variables, light/dark (`.dark`), ฟอนต์ Prompt + Inter, responsive (ทดสอบ 390px), a11y: focus trap/Esc ใน Modal, aria-live, label ครบ, คีย์บอร์ดเปิดแถว
 กราฟ Dashboard เป็น SVG/CSS (ทดสอบอัตโนมัติได้, พิมพ์ได้) — `chart.js`/`react-chartjs-2` ยังอยู่ใน package.json เผื่อสลับในอนาคต

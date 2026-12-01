@@ -7,6 +7,7 @@
  */
 import type { Survey, Ticket, TicketLog, TicketService } from '@/types';
 import type { PublicTicketView, TokenKind } from './repository';
+import { WORK_STATUS_FALLBACK } from '@/lib/constants';
 
 export function toPublicTicket(t: Ticket, kind: TokenKind | 'create'): Ticket {
   return {
@@ -15,7 +16,7 @@ export function toPublicTicket(t: Ticket, kind: TokenKind | 'create'): Ticket {
     survey_token: kind === 'survey' || kind === 'track' || kind === 'create' ? t.survey_token : null,
     // approve ได้ track_token ด้วย: อีเมลแจ้งผู้แจ้งหลังหัวหน้าอนุมัติแนบลิงก์ติดตามสถานะ
     track_token: kind === 'approve' || kind === 'track' || kind === 'create' ? t.track_token : null,
-    ico_comment: null, itl_comment: null, itm_comment: null, ico_sig_url: null, itl_sig_url: null,
+    ico_comment: null, itl_comment: null, itm_comment: null, ico_sig_url: null, itl_sig_url: null, itm_sig_url: null,
   };
 }
 
@@ -27,6 +28,11 @@ export function toPublicView(
     ticket: toPublicTicket(t, kind),
     service: kind === 'approve' || !svc ? null : {
       staff_name: svc.staff_name, action_detail: svc.action_detail, finish_date: svc.finish_date, work_owner: svc.work_owner,
+      // work_status บอกผู้แจ้งว่าติดอยู่ขั้นไหน (รออะไหล่ / รอ PO) — ไม่ใช่บันทึกภายใน
+      work_status: svc.work_status,
+      // 009: ข้อความสถานะ + ชื่อ/สีของสถานะ ให้ผู้แจ้งเห็นเหมือนที่เจ้าหน้าที่เห็น
+      work_status_note: svc.work_status_note, work_status_at: svc.work_status_at,
+      work_status_info: WORK_STATUS_FALLBACK.find((w) => w.code === svc.work_status) ?? null,
     },
     logs: kind !== 'track' ? [] : logs
       .filter((l) => l.status !== 'INTERNAL_NOTE' && l.status !== 'COMMENT')

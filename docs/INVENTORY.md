@@ -36,7 +36,7 @@
 | isTeamChat / log 5 ต่อหน้า / @mention / INTERNAL_NOTE | `LogThread.tsx` |
 | read receipts (comment_reads) / notify.js กระดิ่ง | `markRead`, `getMyReadLogIds`, `NotifyBell` |
 | ws-bar.js (work_status_master, quick update) | `WorkStatus.tsx`, `updateWorkStatus` |
-| survey.js (5 ข้อ 30/30/20/10/10, KPI 96) | `/survey/[token]`, `surveySubmit`, `SURVEY_KPI_THRESHOLD` |
+| survey.js (5 ข้อ 30/30/20/10/10, KPI 96) | `/survey/[token]`, `surveySubmit`, `SURVEY_KPI_THRESHOLD` — ให้คะแนนด้วยปุ่ม 1–5 (`ScoreChoice`) แล้วแปลงเป็นคะแนนเต็มของข้อนั้น |
 | dashboard.js v2: 10 โหมดช่วงเวลา, กลุ่ม KPI, queue, cost ICO/ITL, satisfaction, หมวด/แผนก, 12 เดือน, survey tracking, drilldown | `analytics/dashboard.ts` + `/dashboard` |
 | report-export.js (4 ชีต, SheetJS) | `reports/report.ts` + `/reports` |
 | protected-page.js (data-roles) | `StaffShell roles=[…]` |

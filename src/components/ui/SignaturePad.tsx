@@ -17,8 +17,10 @@ export interface SignatureHandle {
  */
 export const SignaturePad = forwardRef<SignatureHandle, {
   onChange?: (s: SignatureState) => void; typeLabel?: string; typePlaceholder?: string; disabled?: boolean; height?: number;
-}>(function SignaturePad({ onChange, typeLabel = 'พิมพ์ชื่อ-นามสกุล', typePlaceholder = 'พิมพ์ชื่อ-นามสกุลของท่าน', disabled, height = 150 }, ref) {
-  const [mode, setMode] = useState<'type' | 'draw'>('type');
+  /** วาดอย่างเดียว (ไม่มีแท็บพิมพ์ชื่อ) หมึกสีเข้มเสมอ — ใช้ทำลายเซ็นวางบน PDF */
+  drawOnly?: boolean;
+}>(function SignaturePad({ onChange, typeLabel = 'พิมพ์ชื่อ-นามสกุล', typePlaceholder = 'พิมพ์ชื่อ-นามสกุลของท่าน', disabled, height = 150, drawOnly }, ref) {
+  const [mode, setMode] = useState<'type' | 'draw'>(drawOnly ? 'draw' : 'type');
   const [text, setText] = useState('');
   const [has, setHas] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -37,10 +39,10 @@ export const SignaturePad = forwardRef<SignatureHandle, {
     c.width = r.width * dpr; c.height = r.height * dpr;
     const ctx = c.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.strokeStyle = document.documentElement.classList.contains('dark') ? '#e6edf7' : '#1c1917';
+    ctx.strokeStyle = drawOnly ? '#14284a' : document.documentElement.classList.contains('dark') ? '#e6edf7' : '#1c1917';
     ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     if (old) { const img = new Image(); img.onload = () => ctx.drawImage(img, 0, 0, r.width, r.height); img.src = old; }
-  }, [has]);
+  }, [has, drawOnly]);
 
   useEffect(() => {
     if (mode !== 'draw') return;
@@ -85,14 +87,14 @@ export const SignaturePad = forwardRef<SignatureHandle, {
 
   return (
     <div>
-      <div role="tablist" className="mb-3 inline-flex rounded-xl bg-surface-3 p-1">
+      {!drawOnly && <div role="tablist" className="mb-3 inline-flex rounded-xl bg-surface-3 p-1">
         {([['type', 'พิมพ์ชื่อ', Type], ['draw', 'วาดลายเซ็น', PenLine]] as const).map(([m, l, Icon]) => (
           <button key={m} role="tab" aria-selected={mode === m} type="button" onClick={() => setMode(m)}
             className={clsx('inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition', mode === m ? 'bg-surface text-ink shadow-card' : 'text-sub')}>
             <Icon className="size-4" aria-hidden />{l}
           </button>
         ))}
-      </div>
+      </div>}
       {mode === 'type' ? (
         <div className="flex flex-col gap-1.5">
           <label className="text-[13px] font-medium" htmlFor="sig-text">{typeLabel}</label>
@@ -100,7 +102,7 @@ export const SignaturePad = forwardRef<SignatureHandle, {
         </div>
       ) : (
         <div>
-          <div className="relative overflow-hidden rounded-xl border-2 border-dashed border-line-strong bg-white dark:bg-surface-2" style={{ height }}>
+          <div className={clsx('relative overflow-hidden rounded-xl border-2 border-dashed border-line-strong bg-white', !drawOnly && 'dark:bg-surface-2')} style={{ height }}>
             <canvas ref={canvas} data-testid="sig-canvas" aria-label="พื้นที่วาดลายเซ็น" className="absolute inset-0 size-full touch-none cursor-crosshair"
               onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={up} onPointerCancel={up} />
             {!has && <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-mute">ใช้เมาส์หรือนิ้ววาดลายเซ็นตรงนี้</span>}

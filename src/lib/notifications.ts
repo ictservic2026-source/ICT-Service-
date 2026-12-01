@@ -4,11 +4,11 @@
  */
 import type { CommentRead, Profile, TicketLog } from '@/types';
 
-/** คอมเมนต์/บันทึกภายในของคนอื่น ที่ส่งถึงทั้งทีม หรือแท็กถึงบทบาทของเรา */
+/** คอมเมนต์/บันทึกภายในของคนอื่น ที่ส่งถึงทั้งทีม หรือแท็กถึงบทบาทของเรา (ADMIN เห็นทุกแท็ก) */
 export function isNotificationFor(l: TicketLog, user: Pick<Profile, 'display_name' | 'role'>): boolean {
   return (l.status === 'COMMENT' || l.status === 'INTERNAL_NOTE')
     && l.action_by !== user.display_name
-    && (!l.mentioned_role || l.mentioned_role === user.role);
+    && (!l.mentioned_role || l.mentioned_role === user.role || user.role === 'ADMIN');
 }
 
 export function unreadNotifications(

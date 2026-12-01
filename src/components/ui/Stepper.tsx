@@ -10,10 +10,11 @@ export function Stepper({ status, bounced }: { status: TicketStatus; bounced?: b
       {status === 'REJECTED' ? 'หัวหน้างานไม่อนุมัติคำขอนี้' : 'IT Manager ยกเลิกงานนี้'}
     </div>;
   }
-  const cur = status === 'MGR_WAIT' ? 0 : TICKET_STEPS.findIndex((s) => s.status === status);
+  const steps = TICKET_STEPS;
+  const cur = status === 'MGR_WAIT' ? 0 : steps.findIndex((s) => s.status === status);
   return (
     <ol className="flex items-start gap-1" aria-label="ความคืบหน้าของงาน">
-      {TICKET_STEPS.map((s, i) => {
+      {steps.map((s, i) => {
         const done = i < cur || status === 'DONE';
         const now = i === cur && status !== 'DONE';
         return (
@@ -24,7 +25,7 @@ export function Stepper({ status, bounced }: { status: TicketStatus; bounced?: b
                 done ? 'bg-brand text-on-brand' : now ? (bounced ? 'bg-err text-white ring-4 ring-err/20' : 'bg-brand text-on-brand ring-4 ring-brand/20') : 'bg-surface-3 text-mute')}>
                 {done ? <Check className="size-4" aria-hidden /> : i + 1}
               </span>
-              <span className={clsx('h-0.5 flex-1', i === TICKET_STEPS.length - 1 ? 'bg-transparent' : done ? 'bg-brand' : 'bg-line')} />
+              <span className={clsx('h-0.5 flex-1', i === steps.length - 1 ? 'bg-transparent' : done ? 'bg-brand' : 'bg-line')} />
             </div>
             <span className={clsx('text-[11px] leading-tight', now ? 'font-semibold text-ink' : 'text-sub')}>{s.label}</span>
           </li>
