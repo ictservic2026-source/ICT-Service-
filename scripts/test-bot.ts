@@ -122,6 +122,18 @@ async function main() {
   r = await handleEvent(d, msg(U('1'), 'งานของฉัน'));
   ok(JSON.stringify(r.messages).includes('a=find'), 'งานของฉัน มีปุ่มดูงานที่รอคนอื่น');
 
+  // ตามเดือน
+  r = await handleIntent(d, U('1'), 'r', { action: 'find', group: 'all', query: 'เดือน 11' });
+  ok(txt(r).includes('เดือนพฤศจิกายน') && !txt(r).includes('— 0 งาน'), 'find "เดือน 11" (Gemini ใส่ไว้ใน query) → กรองตามเดือน');
+  console.log('--- find เดือน 11 ---\n' + txt(r).slice(0, 300));
+  r = await handleIntent(d, U('1'), 'r', { action: 'find', month: '2026-11' });
+  ok(txt(r).includes('งานที่แจ้ง · เดือนพฤศจิกายน 2569'), 'find month → ทุกงานของเดือน');
+  r = await handleIntent(d, U('1'), 'r', { action: 'summary', month: '2569-11' });
+  ok(txt(r).includes('สรุปเดือนพฤศจิกายน 2569') && txt(r).includes('งานเข้าใหม่'), 'summary เดือนที่ระบุ (ปี พ.ศ.)');
+  console.log('--- summary พ.ย. ---\n' + txt(r));
+  r = await handleIntent(d, U('1'), 'r', { action: 'stats', dimension: 'category', month: '2026-11' });
+  ok(txt(r).includes('ประเภทงาน · เดือนพฤศจิกายน'), 'stats ตามเดือน');
+
   // intent แปลกๆ ไม่พัง
   r = await handleIntent(d, U('1'), 'r', { action: 'drop_table' });
   ok(txt(r).includes('ไม่เข้าใจ'), 'intent ไม่รู้จัก → ตอบสุภาพ');

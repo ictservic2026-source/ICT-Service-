@@ -47,6 +47,8 @@ export interface BotIntent {
   query?: string | null;
   /** stats: จัดอันดับตาม */
   dimension?: StatDim | null;
+  /** เดือนที่ระบุ (YYYY-MM ค.ศ.) — ใช้กับ summary / find / stats */
+  month?: string | null;
   /** stats: ช่วงเวลา */
   range?: 'today' | 'week' | 'month' | 'year' | 'all' | null;
   ticket_no?: string | null;
@@ -79,6 +81,41 @@ const DIM_LABEL: Record<StatDim, string> = {
   department: 'แผนก', category: 'ประเภทงาน', requester: 'ผู้แจ้ง', asset: 'รหัสทรัพย์สิน', staff: 'ผู้รับผิดชอบ', location: 'สถานที่',
 };
 const RANGE_LABEL = { today: 'วันนี้', week: 'สัปดาห์นี้', month: 'เดือนนี้', year: 'ปีนี้', all: 'ทั้งหมด' } as const;
+const TH_MONTHS = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+const TH_MONTHS_SHORT = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+interface MonthRange { since: string; until: string; sinceDay: string; untilDay: string; label: string }
+/** "2026-10" / "2569-10" → ช่วงเวลาของเดือนนั้น (เวลาไทย) · ไม่ถูกต้อง = null */
+export function monthRange(ym: string | null | undefined): MonthRange | null {
+  const m = String(ym ?? '').match(/^(\d{4})-(\d{1,2})$/);
+  if (!m) return null;
+  let y = Number(m[1]); const mo = Number(m[2]);
+  if (y > 2400) y -= 543;
+  if (mo < 1 || mo > 12) return null;
+  const a = new Date(Date.UTC(y, mo - 1, 1)), b = new Date(Date.UTC(y, mo, 1));
+  return {
+    since: new Date(a.getTime() - 7 * 36e5).toISOString(), until: new Date(b.getTime() - 7 * 36e5).toISOString(),
+    sinceDay: a.toISOString().slice(0, 10), untilDay: b.toISOString().slice(0, 10), label: `${TH_MONTHS[mo - 1]} ${y + 543}`,
+  };
+}
+/** กันกรณี Gemini ใส่ "เดือน 10" / "ตุลา" ไว้ในคำค้น แทนที่จะใส่ month → แยกออกมาเป็นเดือน */
+function monthFromText(q: string | null | undefined, now: Date): { month: string | null; rest: string } {
+  let rest = String(q ?? '');
+  const th = new Date(now.getTime() + 7 * 36e5);
+  const pick = (mo: number, y?: number) => {
+    let year = y ? (y > 2400 ? y - 543 : y < 100 ? 2000 + (y > 50 ? y - 43 : y) : y) : th.getUTCFullYear();
+    if (!y && mo > th.getUTCMonth() + 1) year -= 1; // ไม่ระบุปี + เดือนยังไม่ถึง → ปีที่แล้ว
+    return `${year}-${String(mo).padStart(2, '0')}`;
+  };
+  let month: string | null = null;
+  const num = rest.match(/เดือน(?:ที่)?\s*(\d{1,2})(?:\s*[/-]?\s*(\d{2,4}))?/);
+  if (num && Number(num[1]) >= 1 && Number(num[1]) <= 12) { month = pick(Number(num[1]), num[2] ? Number(num[2]) : undefined); rest = rest.replace(num[0], ''); }
+  if (!month) {
+    const i = [...TH_MONTHS, ...TH_MONTHS_SHORT].findIndex((n) => rest.includes(n.replace(/\.$/, '')) || rest.includes(n.slice(0, 4)));
+    if (i >= 0) { month = pick((i % 12) + 1); rest = rest.replace(new RegExp(`(เดือน)?\\s*${[...TH_MONTHS, ...TH_MONTHS_SHORT][i].slice(0, 4).replace(/\./g, '\\.')}\\S*`), ''); }
+  }
+  return { month, rest: rest.replace(/\s+/g, ' ').trim() };
+}
+
 /** วันเริ่มของช่วงเวลา (นับตามเวลาไทย) → ISO */
 function rangeStart(now: Date, r: keyof typeof RANGE_LABEL): string {
   if (r === 'all') return '0000';
@@ -339,6 +376,31 @@ function summaryMessage(user: StaffUser, c: Ctx, period: 'today' | 'week' | 'mon
   ]);
 }
 
+/** สรุปของเดือนที่ระบุ (เช่น "สรุปเดือน 10") */
+function summaryMonthMessage(c: Ctx, mr: MonthRange): LineMessage {
+  const T = c.snap.tickets;
+  const s = (t: Ticket) => c.svc.get(t.ticket_no);
+  const created = T.filter((t) => t.request_date >= mr.since && t.request_date < mr.until);
+  const closed = T.filter((t) => t.status === 'DONE' && (s(t)?.finish_date ?? '') >= mr.sinceDay && (s(t)?.finish_date ?? '') < mr.untilDay);
+  const stillOpen = created.filter((t) => STATUS_META[t.status]?.pending);
+  const voided = created.filter((t) => t.status === 'REJECTED' || t.status === 'CANCELLED');
+  const cost = closed.reduce((n, t) => n + (Number(s(t)?.repair_cost) || 0), 0);
+  const scores = c.snap.surveys.filter((x) => x.created_at >= mr.since && x.created_at < mr.until && x.score_total != null).map((x) => Number(x.score_total));
+  const lines = [
+    `📊 สรุปเดือน${mr.label}`,
+    `• งานเข้าใหม่ ${created.length} งาน${voided.length ? ` (ไม่อนุมัติ/ยกเลิก ${voided.length})` : ''}`,
+    `• ปิดงานในเดือนนี้ ${closed.length} งาน${cost ? ` · ค่าใช้จ่ายรวม ${fmtBaht(cost)}` : ''}`,
+    `• งานของเดือนนี้ที่ยังค้าง ${stillOpen.length} งาน`,
+  ];
+  if (scores.length) lines.push(`• ความพึงพอใจเฉลี่ย ${(scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1)}/100 (${scores.length} แบบประเมิน)`);
+  const ym = mr.sinceDay.slice(0, 7);
+  return text(lines.join('\n'), [
+    { label: 'ดูงานเดือนนี้', data: pb({ a: 'find', g: 'all', m: ym }), display: `ดูงานเดือน${mr.label}` },
+    { label: 'แผนกที่แจ้งเยอะ', data: pb({ a: 'stats', dm: 'department', m: ym }), display: `แผนกที่แจ้งเยอะ เดือน${mr.label}` },
+    { label: 'ประเภทงาน', data: pb({ a: 'stats', dm: 'category', m: ym }), display: `ประเภทงาน เดือน${mr.label}` },
+  ]);
+}
+
 /* ─────────────────────────── การกระทำ (ผ่านกฎเดียวกับหน้าเว็บ) ─────────────────────────── */
 async function decide(d: BotDeps, user: StaffUser, no: string, decision: NonNullable<BotIntent['decision']>, comment?: string): Promise<string> {
   const t = await d.repo.getTicket(no);
@@ -395,7 +457,7 @@ function confirmCard(no: string, p: BotIntent, ws: WorkStatusMaster[]): LineMess
 }
 
 /* ─────────────────────────── ค้นหา / แสดงรายการงาน ─────────────────────────── */
-function findMessage(c: Ctx, group: FindGroup, query: string | null | undefined, base: string, user: StaffUser): LineMessage {
+function findMessage(c: Ctx, group: FindGroup, query: string | null | undefined, base: string, user: StaffUser, mr?: MonthRange | null): LineMessage {
   const s = (t: Ticket) => c.svc.get(t.ticket_no);
   const pending = (t: Ticket) => !!STATUS_META[t.status]?.pending;
   const test: Record<FindGroup, (t: Ticket) => boolean> = {
@@ -408,16 +470,17 @@ function findMessage(c: Ctx, group: FindGroup, query: string | null | undefined,
   const q = (query ?? '').trim().toLowerCase();
   const hit = (t: Ticket) => !q || [t.ticket_no, t.department, t.requester_name, t.location, t.issue_detail, t.asset_id, s(t)?.asset_id, s(t)?.job_category, s(t)?.staff_name]
     .some((v) => String(v ?? '').toLowerCase().includes(q));
-  const list = c.snap.tickets.filter((t) => test[group](t) && hit(t))
+  const inMonth = (t: Ticket) => !mr || (t.request_date >= mr.since && t.request_date < mr.until);
+  const list = c.snap.tickets.filter((t) => test[group](t) && hit(t) && inMonth(t))
     .sort((a, b) => group === 'done' || group === 'all' ? b.request_date.localeCompare(a.request_date) : stageStart(a).localeCompare(stageStart(b)));
-  const title = `🔎 ${FIND_LABEL[group]}${q ? ` · "${query!.trim()}"` : ''} — ${list.length} งาน`;
+  const title = `🔎 ${mr && group === 'all' ? 'งานที่แจ้ง' : FIND_LABEL[group]}${mr ? ` · เดือน${mr.label}` : ''}${q ? ` · "${query!.trim()}"` : ''} — ${list.length} งาน`;
   if (!list.length) return text(`${title}\nไม่พบงานตามเงื่อนไขนี้`, [{ label: 'งานของฉัน', text: 'งานของฉัน' }]);
   const lines = [title, ''];
   list.slice(0, 15).forEach((t, i) => {
     const w = wsOf(c, s(t)?.work_status);
     const parts = [clip(t.issue_detail, 36), `${t.requester_name} (${t.department})`];
     if (w) parts.push(`${w.icon ?? ''}${w.name_th}${s(t)?.work_status_note ? `: ${clip(s(t)?.work_status_note, 30)}` : ''}`.trim());
-    else if (group === 'open' || group === 'all' || group === 'urgent') parts.push(STATUS_META[t.status]?.short ?? t.status);
+    else if (group === 'open' || group === 'all' || group === 'urgent' || group === 'done') parts.push(STATUS_META[t.status]?.short ?? t.status);
     if (pending(t)) parts.push(waitLabel(stageStart(t), c.now));
     lines.push(`${i + 1}. ${t.ticket_no} · ${parts.join(' · ')}`);
   });
@@ -429,11 +492,12 @@ function findMessage(c: Ctx, group: FindGroup, query: string | null | undefined,
 }
 
 /* ─────────────────────────── สถิติ / จัดอันดับ ─────────────────────────── */
-function statsMessage(c: Ctx, dim: StatDim, range: keyof typeof RANGE_LABEL, query: string | null | undefined): LineMessage {
-  const since = rangeStart(c.now, range);
+function statsMessage(c: Ctx, dim: StatDim, range: keyof typeof RANGE_LABEL, query: string | null | undefined, mr?: MonthRange | null): LineMessage {
+  const since = mr ? mr.since : rangeStart(c.now, range);
+  const until = mr ? mr.until : '9999';
   const s = (t: Ticket) => c.svc.get(t.ticket_no);
   const q = (query ?? '').trim().toLowerCase();
-  const list = c.snap.tickets.filter((t) => t.request_date >= since && t.status !== 'REJECTED' && t.status !== 'CANCELLED')
+  const list = c.snap.tickets.filter((t) => t.request_date >= since && t.request_date < until && t.status !== 'REJECTED' && t.status !== 'CANCELLED')
     .filter((t) => !q || [t.department, t.requester_name, t.issue_detail, t.asset_id, s(t)?.job_category].some((v) => String(v ?? '').toLowerCase().includes(q)));
   const key = (t: Ticket): string => {
     switch (dim) {
@@ -453,13 +517,13 @@ function statsMessage(c: Ctx, dim: StatDim, range: keyof typeof RANGE_LABEL, que
     m.set(k, v);
   }
   const rows = [...m.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 10);
-  const title = `📈 จัดอันดับตาม${DIM_LABEL[dim]} · ${RANGE_LABEL[range]}${q ? ` · "${query!.trim()}"` : ''} (${list.length} งาน)`;
+  const title = `📈 จัดอันดับตาม${DIM_LABEL[dim]} · ${mr ? `เดือน${mr.label}` : RANGE_LABEL[range]}${q ? ` · "${query!.trim()}"` : ''} (${list.length} งาน)`;
   if (!rows.length) return text(`${title}\nไม่มีงานในช่วงนี้`);
   const lines = [title, ''];
   rows.forEach(([k, v], i) => lines.push(`${i + 1}. ${clip(k, 30)} — ${v.n} งาน${v.open ? ` (ค้าง ${v.open})` : ''}${v.cost ? ` · ${fmtBaht(v.cost)}` : ''}`));
   if (m.size > 10) lines.push(`… อีก ${m.size - 10} รายการ`);
   const q2 = (['department', 'category', 'asset'] as StatDim[]).filter((x) => x !== dim)
-    .map((x) => ({ label: `ตาม${DIM_LABEL[x]}`, data: pb({ a: 'stats', dm: x, r: range }), display: `จัดอันดับตาม${DIM_LABEL[x]} ${RANGE_LABEL[range]}` }));
+    .map((x) => ({ label: `ตาม${DIM_LABEL[x]}`, data: pb({ a: 'stats', dm: x, r: range, ...(mr ? { m: mr.sinceDay.slice(0, 7) } : {}) }), display: `จัดอันดับตาม${DIM_LABEL[x]} ${mr ? `เดือน${mr.label}` : RANGE_LABEL[range]}` }));
   return text(lines.join('\n'), [...q2, { label: 'งานของฉัน', text: 'งานของฉัน' }]);
 }
 
@@ -468,6 +532,7 @@ export const INTENT_SCHEMA = {
   type: 'object',
   properties: {
     action: { type: 'string', enum: ['my_work', 'ticket', 'summary', 'decide', 'set_status', 'status_menu', 'help', 'answer', 'find', 'stats'] },
+    month: { type: 'string', nullable: true },
     dimension: { type: 'string', enum: ['department', 'category', 'requester', 'asset', 'staff', 'location'], nullable: true },
     range: { type: 'string', enum: ['today', 'week', 'month', 'year', 'all'], nullable: true },
     group: { type: 'string', enum: ['waiting', 'itl', 'itm', 'mgr', 'ico', 'final', 'open', 'urgent', 'done', 'all'], nullable: true },
@@ -482,8 +547,10 @@ export const INTENT_SCHEMA = {
   required: ['action'],
 };
 
-function aiPrompt(user: StaffUser, ws: WorkStatusMaster[]): string {
+function aiPrompt(user: StaffUser, ws: WorkStatusMaster[], now: Date): string {
+  const th = new Date(now.getTime() + 7 * 36e5);
   return [
+    `วันนี้คือ ${th.getUTCDate()} ${TH_MONTHS[th.getUTCMonth()]} ${th.getUTCFullYear() + 543} (ค.ศ. ${th.toISOString().slice(0, 10)})`,
     'คุณคือผู้ช่วยตีความคำสั่งของแชตบอต "ICT Service Desk" สำหรับเจ้าหน้าที่ฝ่าย ICT ของบริษัท',
     `ผู้ใช้คนนี้คือ ${user.display_name} บทบาท ${user.role} (${ROLE_LABEL[user.role]})`,
     'หน้าที่: อ่านข้อความภาษาไทย/อังกฤษ แล้วตอบเป็น JSON ตาม schema เท่านั้น ห้ามแต่งข้อมูลงานเอง',
@@ -505,6 +572,8 @@ function aiPrompt(user: StaffUser, ws: WorkStatusMaster[]): string {
     '- status_menu: อยากอัปเดตสถานะแต่ไม่ระบุว่าเป็นสถานะอะไร (ต้องมี ticket_no)',
     '- help: ถามวิธีใช้งาน',
     '- answer: ทักทาย/ขอบคุณ/คำถามทั่วไปที่ไม่ต้องใช้ข้อมูลงาน → ตอบสั้นๆ สุภาพ ภาษาไทย ใน answer (ไม่เกิน 2 ประโยค ห้ามเดาข้อมูลงาน)',
+    'month: ถ้าถามถึงเดือนใดเดือนหนึ่ง ใส่ "YYYY-MM" เป็นปี ค.ศ. เช่น "เดือน 10" / "ตุลา" / "ต.ค. 69" → ปีนี้หรือปีที่ผ่านมาล่าสุด เช่น "2026-10"',
+    '    (ห้ามใส่เดือนไว้ใน query) · "งานเดือน 10" → find group all month "2026-10" · "สรุปเดือน 11" → summary month "2026-11"',
     'ticket_no รูปแบบ ICT-YYMM-N เช่น "2612-1" → "ICT-2612-1"',
     'decision: approve=อนุมัติ, back_ico=ตีกลับให้ ICO, back_itl=ตีกลับให้ ITL, cancel=ยกเลิกงาน',
     'status_code ที่ใช้ได้:',
@@ -549,7 +618,11 @@ async function run(d: BotDeps, user: StaffUser, it: BotIntent, lineUserId: strin
   const no = normTicketNo(it.ticket_no);
   switch (it.action) {
     case 'my_work': return myWorkMessage(user, await loadCtx(d), d.baseUrl);
-    case 'summary': return [summaryMessage(user, await loadCtx(d), it.period ?? 'today')];
+    case 'summary': {
+      const c = await loadCtx(d);
+      const mr = monthRange(it.month);
+      return [mr ? summaryMonthMessage(c, mr) : summaryMessage(user, c, it.period ?? 'today')];
+    }
     case 'help': return [helpMessage(user, d.baseUrl)];
     case 'answer': return [text(clip(it.answer || 'ขออภัยครับ ไม่เข้าใจคำถาม ลองพิมพ์ "ช่วยเหลือ"', 600), [{ label: 'งานของฉัน', text: 'งานของฉัน' }, { label: 'ช่วยเหลือ', text: 'ช่วยเหลือ' }])];
     case 'ticket': {
@@ -581,14 +654,20 @@ async function run(d: BotDeps, user: StaffUser, it: BotIntent, lineUserId: strin
       await d.store.setPending(lineUserId, { kind: 'confirm', payload });
       return [confirmCard(no, payload, c.ws)];
     }
-    case 'stats': {
-      const dim = (it.dimension && it.dimension in DIM_LABEL ? it.dimension : 'department') as StatDim;
-      const r = (it.range && it.range in RANGE_LABEL ? it.range : 'month') as keyof typeof RANGE_LABEL;
-      return [statsMessage(await loadCtx(d), dim, r, it.query)];
-    }
+    case 'stats':
     case 'find': {
-      const g = (it.group && it.group in FIND_LABEL ? it.group : 'open') as FindGroup;
-      return [findMessage(await loadCtx(d), g, it.query, d.baseUrl, user)];
+      const c = await loadCtx(d);
+      let q = it.query ?? null;
+      let mr = monthRange(it.month);
+      if (!mr && q) { const x = monthFromText(q, c.now); if (x.month) { mr = monthRange(x.month); q = x.rest || null; } }
+      if (it.action === 'stats') {
+        const dim = (it.dimension && it.dimension in DIM_LABEL ? it.dimension : 'department') as StatDim;
+        const r = (it.range && it.range in RANGE_LABEL ? it.range : 'month') as keyof typeof RANGE_LABEL;
+        return [statsMessage(c, dim, r, q, mr)];
+      }
+      // ระบุเดือนแต่ไม่ระบุกลุ่ม → ทุกงานของเดือนนั้น
+      const g = (it.group && it.group in FIND_LABEL ? it.group : mr ? 'all' : 'open') as FindGroup;
+      return [findMessage(c, g, q, d.baseUrl, user, mr)];
     }
     default:
       return [text('ขออภัยครับ ไม่เข้าใจคำสั่ง ลองพิมพ์ "ช่วยเหลือ"')];
@@ -636,11 +715,11 @@ export async function handleEvent(d: BotDeps, ev: LineEvent): Promise<BotReply> 
       const a = p.get('a');
       const no = normTicketNo(p.get('no'));
       if (a === 'stats') {
-        return out(await run(d, user, { action: 'stats', dimension: p.get('dm') as StatDim, range: p.get('r') as BotIntent['range'] }, lineUserId));
+        return out(await run(d, user, { action: 'stats', dimension: p.get('dm') as StatDim, range: p.get('r') as BotIntent['range'], month: p.get('m') }, lineUserId));
       }
       if (a === 'find') {
         const g = p.get('g') as FindGroup;
-        return out(await run(d, user, { action: 'find', group: g in FIND_LABEL ? g : 'open', query: p.get('q') }, lineUserId));
+        return out(await run(d, user, { action: 'find', group: g in FIND_LABEL ? g : 'open', query: p.get('q'), month: p.get('m') }, lineUserId));
       }
       if (a === 'no') { await d.store.clearPending(lineUserId); return out([text('ยกเลิกแล้วครับ', [{ label: 'งานของฉัน', text: 'งานของฉัน' }])]); }
       if (a === 'ok') {
@@ -695,7 +774,7 @@ export async function handleEvent(d: BotDeps, ev: LineEvent): Promise<BotReply> 
 
     // อย่างอื่น → ให้ Gemini ตีความ
     const c = await loadCtx(d);
-    return { reply_token, messages: [], line_user_id: lineUserId, needs_ai: true, ai: { system: aiPrompt(user, c.ws), text: msg.slice(0, 1000), schema: INTENT_SCHEMA } };
+    return { reply_token, messages: [], line_user_id: lineUserId, needs_ai: true, ai: { system: aiPrompt(user, c.ws, c.now), text: msg.slice(0, 1000), schema: INTENT_SCHEMA } };
   } catch (e) {
     return out([fail(e)]);
   }
