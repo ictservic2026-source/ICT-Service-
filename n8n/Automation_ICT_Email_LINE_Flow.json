@@ -5,9 +5,8 @@
       "parameters": {
         "httpMethod": "POST",
         "path": "b6054835-5826-4787-85b3-7bb26d5ba185",
-        "options": {
-          "allowedOrigins": "https://ict-service.vercel.app"
-        }
+        "authentication": "headerAuth",
+        "options": {}
       },
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.1,
@@ -17,7 +16,15 @@
       ],
       "id": "3ece4e33-b539-4e70-8247-00c1e59b6bd5",
       "name": "Webhook",
-      "webhookId": "b6054835-5826-4787-85b3-7bb26d5ba185"
+      "webhookId": "b6054835-5826-4787-85b3-7bb26d5ba185",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "ICT Bot Secret"
+        }
+      },
+      "notes": "รับจาก Vercel /api/notify (ตรวจกับฐานข้อมูลแล้ว) และแชตบอต · Header Auth: x-ict-bot-secret",
+      "notesInFlow": true
     },
     {
       "parameters": {

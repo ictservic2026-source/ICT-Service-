@@ -39,7 +39,7 @@ export async function POST(req: Request) {
     const timer = setTimeout(() => ctrl.abort(), 8000);
     const r = await fetch(url, {
       method: 'POST', signal: ctrl.signal,
-      headers: { 'Content-Type': 'application/json', 'x-ict-bot-secret': process.env.BOT_API_SECRET ?? '' },
+      headers: { 'Content-Type': 'application/json', 'x-ict-bot-secret': process.env.BOT_API_SECRET ?? '', 'ngrok-skip-browser-warning': '1' },
       body: raw,
     });
     clearTimeout(timer);
