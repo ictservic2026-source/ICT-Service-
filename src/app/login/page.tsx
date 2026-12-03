@@ -10,6 +10,7 @@ import { getLastLoginEmail, getRememberLogin, setLastLoginEmail, setRememberLogi
 import { ROLE_LABEL, ROLE_PORTAL } from '@/lib/constants';
 import { DEMO_PASSWORD } from '@/lib/mock/users';
 import { useServices, useSession } from '@/hooks';
+import { useAppCtx } from '@/components/providers/AppProvider';
 
 /** กัน open-redirect: อนุญาตเฉพาะ path ภายในเว็บ */
 function safeNext(n: string | null) { return n && n.startsWith('/') && !n.startsWith('//') ? n : null; }
@@ -25,11 +26,29 @@ function LoginForm() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [remember, setRemember] = useState(true);
+  /** หลังล็อกอินสำเร็จ: โหลดข้อมูลงานให้เสร็จบนหน้านี้ก่อน แล้วค่อยเข้าหน้างาน (เข้าไปเห็นรายการทันที ไม่เจอจอว่าง/ข้อความแดง) */
+  const [preparing, setPreparing] = useState(false);
+  const [prepFailed, setPrepFailed] = useState(false);
+  const { snapshot, snapshotError, ensureSnapshot, refresh } = useAppCtx();
 
   // เติมอีเมลล่าสุดและตัวเลือกจดจำที่เคยเลือกไว้ (อ่านหลัง mount กัน hydration ไม่ตรง)
   useEffect(() => { setRemember(getRememberLogin()); const em = getLastLoginEmail(); if (em) setEmail((p) => p || em); }, []);
 
-  useEffect(() => { if (user) router.replace(next || ROLE_PORTAL[user.role]); }, [user, next, router]);
+  // เปิดหน้านี้ทั้งที่ล็อกอินอยู่แล้ว → เข้าหน้างานเลย
+  useEffect(() => { if (user && !preparing && !busy) router.replace(next || ROLE_PORTAL[user.role]); }, [user, next, router, preparing, busy]);
+
+  // รอข้อมูลงานพร้อม → เข้าหน้างาน · โหลดไม่สำเร็จ → แจ้งบนหน้านี้ ให้ลองใหม่หรือเข้าไปก่อนก็ได้
+  useEffect(() => {
+    if (!preparing || !user) return;
+    if (snapshot) { router.replace(next || ROLE_PORTAL[user.role]); return; }
+    if (snapshotError) { setPrepFailed(true); setMsg(`เข้าสู่ระบบแล้ว แต่โหลดข้อมูลงานไม่สำเร็จ: ${snapshotError}`); }
+  }, [preparing, user, snapshot, snapshotError, next, router]);
+  // กันค้าง: เกิน 20 วินาทียังไม่เสร็จ เข้าหน้างานไปก่อน (หน้างานโหลดต่อเอง)
+  useEffect(() => {
+    if (!preparing || !user) return;
+    const t = window.setTimeout(() => router.replace(next || ROLE_PORTAL[user.role]), 20000);
+    return () => window.clearTimeout(t);
+  }, [preparing, user, next, router]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -39,8 +58,9 @@ function LoginForm() {
     try {
       const u = await svc.auth.signIn(email.trim(), pw);
       setLastLoginEmail(remember ? email.trim() : null);
+      setPreparing(true);
       setUser(u);
-      router.replace(next || ROLE_PORTAL[u.role]);
+      ensureSnapshot();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'ไม่สามารถเข้าสู่ระบบได้');
       setBusy(false);
@@ -49,7 +69,7 @@ function LoginForm() {
   async function quick(em: string) {
     if (!svc) return;
     setBusy(true);
-    try { const u = await svc.auth.signIn(em, DEMO_PASSWORD); setUser(u); router.replace(next || ROLE_PORTAL[u.role]); } catch (err) { setMsg(String(err)); setBusy(false); }
+    try { const u = await svc.auth.signIn(em, DEMO_PASSWORD); setPreparing(true); setUser(u); ensureSnapshot(); } catch (err) { setMsg(String(err)); setBusy(false); }
   }
 
   return (
@@ -66,7 +86,16 @@ function LoginForm() {
         <Checkbox label={<>จดจำการเข้าสู่ระบบในเครื่องนี้<span className="block text-xs text-sub">ไม่ต้องเข้าใหม่ทุกครั้ง · ถ้าใช้คอมร่วมกับคนอื่น ไม่ควรเลือก</span></>}
           checked={remember} onChange={(e) => setRemember(e.target.checked)} data-testid="remember-login" />
         {msg && <p role="alert" data-testid="login-error" className="rounded-lg bg-[var(--err-bg)] px-3 py-2 text-sm text-[var(--err-fg)]">{msg}</p>}
-        <Button type="submit" block size="lg" loading={busy} disabled={!svc}><LogIn className="size-5" />เข้าสู่ระบบ</Button>
+        {prepFailed && user ? (
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Button type="button" block size="lg" variant="secondary" onClick={() => { setMsg(''); setPrepFailed(false); void refresh(); }}>ลองอีกครั้ง</Button>
+            <Button type="button" block size="lg" onClick={() => router.replace(next || ROLE_PORTAL[user.role])}>เข้าหน้างานเลย</Button>
+          </div>
+        ) : (
+          <Button type="submit" block size="lg" loading={busy} disabled={!svc} data-testid="login-submit">
+            {!busy && <LogIn className="size-5" />}{preparing ? 'กำลังเตรียมข้อมูลงาน…' : busy ? 'กำลังเข้าสู่ระบบ…' : 'เข้าสู่ระบบ'}
+          </Button>
+        )}
         <p className="text-center text-sm"><Link href="/forgot-password" className="text-brand-d hover:underline">ลืมรหัสผ่าน?</Link></p>
       </form>
       {svc?.source === 'mock' && (

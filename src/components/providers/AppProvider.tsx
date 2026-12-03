@@ -55,6 +55,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [confirmState, setConfirmState] = useState<(ConfirmOptions & { resolve: (v: boolean) => void }) | null>(null);
   const wanted = useRef(false);
+  const userRef = useRef<Profile | null | undefined>(undefined);
   const authWait = useRef(0);
   const seq = useRef(0);
 
@@ -76,6 +77,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    *  และไม่ set state ถ้าข้อมูลไม่เปลี่ยน เพื่อไม่ให้หน้า re-render/กะพริบโดยไม่จำเป็น */
   const refresh = useCallback(async () => {
     if (!services) return;
+    // ยังไม่ได้ล็อกอิน (เช่น อยู่หน้าเข้าสู่ระบบ แต่ตัวจับเวลา 30 วิ ยังทำงาน) → ไม่โหลด
+    // เดิมโหลดทั้งที่ไม่มีการล็อกอิน ได้ "permission denied" ค้างไว้ แล้วโผล่ทันทีหลังล็อกอินเข้าหน้างาน
+    if (services.source === 'supabase' && !userRef.current) return;
     const my = ++seq.current;
     const first = !snapRef.current;
     inflight.current = true;
@@ -83,6 +87,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       let snap: Snapshot | null = null;
       let lastErr: unknown = null;
+      let hasSession = true;
       // เปิดจากลิงก์อีเมล/แท็บใหม่/แท็บค้างนาน: คำขอแรกอาจออกไปก่อนการล็อกอินพร้อม (token หมดอายุ/กำลังต่ออายุ)
       // → ฐานข้อมูลตอบ "permission denied" — รอ session ให้พร้อมแล้วลองใหม่เงียบๆ (สูงสุด 4 ครั้ง ~6 วิ) ก่อนแจ้ง error
       for (let attempt = 0; attempt < 4 && !snap; attempt++) {
@@ -91,6 +96,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (services.source === 'supabase') {
             try {
               const { data } = await getSupabase().auth.getSession();
+              hasSession = !!data.session;
               if (data.session && (data.session.expires_at ?? 0) * 1000 < Date.now() + 30_000) await getSupabase().auth.refreshSession();
             } catch { /* ignore */ }
           }
@@ -98,7 +104,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           try { await getSupabase().auth.getSession(); } catch { /* ignore */ }
         }
         if (my !== seq.current) return;
-        try { snap = await services.repo.snapshot(); } catch (e) { lastErr = e; }
+        try { snap = await services.repo.snapshot(); } catch (e) {
+          lastErr = e;
+          console.warn(`[snapshot] โหลดไม่สำเร็จ ครั้งที่ ${attempt + 1}`, { hasSession, error: e instanceof Error ? e.message : e });
+        }
+      }
+      if (!snap && services.source === 'supabase' && !hasSession) {
+        // การล็อกอินหมดอายุจริง (ต่ออายุไม่ได้) → กลับหน้าเข้าสู่ระบบ (StaffShell พากลับหน้าเดิมหลังล็อกอิน) แทนการค้างข้อความแดง
+        if (my === seq.current) { setUser(null); }
+        return;
       }
       if (!snap) throw lastErr;
       if (my !== seq.current) return; // มี refresh ใหม่กว่า — ทิ้งผลรอบนี้
@@ -132,6 +146,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
     return () => data.subscription.unsubscribe();
   }, [services, refresh]);
+
+  // เปลี่ยนผู้ใช้ (ล็อกอิน / ล็อกเอาต์) → ล้างผลเก่า: error ที่ค้างจากตอนยังไม่ล็อกอิน และข้อมูลของบัญชีก่อนหน้า
+  const userId = user ? user.id : user;
+  useEffect(() => {
+    userRef.current = user;
+    errRef.current = false;
+    setSnapshotError(null);
+    if (user === null) { seq.current++; snapRef.current = null; setSnapshot(null); inflight.current = false; setLoading(false); }
+    else if (user && wanted.current) void refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
 
   // เรียกซ้ำได้โดยไม่วนลูป: ไม่โหลดซ้ำถ้ามี snapshot แล้ว / กำลังโหลด / เพิ่งโหลดล้มเหลว (ให้กดรีเฟรชเองแทน)
   const ensureSnapshot = useCallback(() => {
