@@ -108,6 +108,20 @@ async function main() {
     ok(txt(r).includes('หมดอายุ'), 'ยืนยันซ้ำไม่ได้');
   } else fails.push('seed ไม่มีงาน ICO_WORK ที่มีข้อมูลงาน');
 
+  // ค้นหา / สถิติ
+  r = await handleIntent(d, U('1'), 'r', { action: 'find', group: 'itm' });
+  ok(txt(r).includes('รอ IT Manager อนุมัติ') && /ICT-\d{4}-\d+/.test(txt(r)), 'find itm แสดงเลขงาน');
+  console.log('--- find itm ---\n' + txt(r).slice(0, 400));
+  r = await handleIntent(d, U('1'), 'r', { action: 'find', group: 'all', query: 'zzz-ไม่มีจริง' });
+  ok(txt(r).includes('ไม่พบงาน'), 'find ไม่พบ');
+  r = await handleIntent(d, U('3'), 'r', { action: 'stats', dimension: 'department', range: 'all' });
+  ok(txt(r).includes('จัดอันดับตามแผนก') && txt(r).includes('1. '), 'stats department');
+  console.log('--- stats ---\n' + txt(r).slice(0, 400));
+  r = await handleEvent(d, post(U('1'), 'a=find&g=waiting'));
+  ok(txt(r).includes('รอของ / PR'), 'ปุ่มดูงานรอ PR');
+  r = await handleEvent(d, msg(U('1'), 'งานของฉัน'));
+  ok(JSON.stringify(r.messages).includes('a=find'), 'งานของฉัน มีปุ่มดูงานที่รอคนอื่น');
+
   // intent แปลกๆ ไม่พัง
   r = await handleIntent(d, U('1'), 'r', { action: 'drop_table' });
   ok(txt(r).includes('ไม่เข้าใจ'), 'intent ไม่รู้จัก → ตอบสุภาพ');

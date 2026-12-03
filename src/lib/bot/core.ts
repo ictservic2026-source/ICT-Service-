@@ -40,7 +40,15 @@ export interface BotDeps {
 
 /** สิ่งที่ Gemini ตีความได้จากข้อความอิสระ */
 export interface BotIntent {
-  action: 'my_work' | 'ticket' | 'summary' | 'decide' | 'set_status' | 'status_menu' | 'help' | 'answer';
+  action: 'my_work' | 'ticket' | 'summary' | 'decide' | 'set_status' | 'status_menu' | 'help' | 'answer' | 'find' | 'stats';
+  /** find: กลุ่มงาน */
+  group?: FindGroup | null;
+  /** find: คำค้น (แผนก / ผู้แจ้ง / รหัสทรัพย์สิน / ประเภทงาน / คำในอาการ) */
+  query?: string | null;
+  /** stats: จัดอันดับตาม */
+  dimension?: StatDim | null;
+  /** stats: ช่วงเวลา */
+  range?: 'today' | 'week' | 'month' | 'year' | 'all' | null;
   ticket_no?: string | null;
   decision?: 'approve' | 'back_ico' | 'back_itl' | 'cancel' | null;
   status_code?: string | null;
@@ -65,6 +73,27 @@ export interface LineEvent {
   message?: { type?: string; text?: string };
   postback?: { data?: string };
 }
+
+export type StatDim = 'department' | 'category' | 'requester' | 'asset' | 'staff' | 'location';
+const DIM_LABEL: Record<StatDim, string> = {
+  department: 'แผนก', category: 'ประเภทงาน', requester: 'ผู้แจ้ง', asset: 'รหัสทรัพย์สิน', staff: 'ผู้รับผิดชอบ', location: 'สถานที่',
+};
+const RANGE_LABEL = { today: 'วันนี้', week: 'สัปดาห์นี้', month: 'เดือนนี้', year: 'ปีนี้', all: 'ทั้งหมด' } as const;
+/** วันเริ่มของช่วงเวลา (นับตามเวลาไทย) → ISO */
+function rangeStart(now: Date, r: keyof typeof RANGE_LABEL): string {
+  if (r === 'all') return '0000';
+  const th = new Date(now.getTime() + 7 * 36e5);
+  const d = new Date(Date.UTC(th.getUTCFullYear(), r === 'year' ? 0 : th.getUTCMonth(), r === 'year' || r === 'month' ? 1 : th.getUTCDate()));
+  if (r === 'week') d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return new Date(d.getTime() - 7 * 36e5).toISOString();
+}
+
+export type FindGroup = 'waiting' | 'itl' | 'itm' | 'mgr' | 'ico' | 'final' | 'open' | 'urgent' | 'done' | 'all';
+const FIND_LABEL: Record<FindGroup, string> = {
+  waiting: 'รอของ / PR / รอผู้ขาย', itl: 'รอ ITL ตรวจ', itm: 'รอ IT Manager อนุมัติ', mgr: 'รอหัวหน้างานอนุมัติ',
+  ico: 'ICO กำลังดำเนินการ', final: 'อนุมัติแล้ว รอปิดงาน', open: 'งานที่ยังเปิดอยู่ทั้งหมด', urgent: 'ด่วน / เลยกำหนด',
+  done: 'ปิดงานแล้ว', all: 'ทุกงาน',
+};
 
 /* ─────────────────────────── helpers ─────────────────────────── */
 const DECISION_TH: Record<NonNullable<BotIntent['decision']>, string> = {
@@ -142,7 +171,7 @@ export function myWorkGroups(role: Role, c: Ctx): { mine: Group[]; others: { lab
     groups.push({ key, label, icon, items: [...list].sort(byAge).map((t) => ({ t, note: noteFn(t) })) });
 
   let mine: Ticket[] = [];
-  const others: { label: string; n: number }[] = [];
+  const others: { label: string; n: number; g?: FindGroup }[] = [];
   if (role === 'ICO' || role === 'ADMIN') {
     const bounced = open.filter((t) => W.isBounced(t, c.latest));
     const todo = open.filter((t) => t.status === 'ICO_WORK' && !W.isBounced(t, c.latest) && s(t)?.work_owner !== 'ITL');
@@ -156,10 +185,10 @@ export function myWorkGroups(role: Role, c: Ctx): { mine: Group[]; others: { lab
     add('todo', 'รอบันทึกงาน / ส่ง ITL', '🛠', todo);
     add('final', 'อนุมัติแล้ว รอปิดงาน', '✅', final);
     others.push(
-      { label: 'รอของ/PR', n: open.filter((t) => ['ICO_WORK', 'ICO_FINAL'].includes(t.status) && isWaiting(c, s(t)?.work_status)).length },
-      { label: 'รอ ITL', n: open.filter((t) => t.status === 'ITL_WAIT').length },
-      { label: 'รอ IT MGR', n: open.filter((t) => t.status === 'ITM_WAIT').length },
-      { label: 'รอหัวหน้างาน', n: open.filter((t) => t.status === 'OPEN' || t.status === 'MGR_WAIT').length },
+      { label: 'รอของ/PR', g: 'waiting', n: open.filter((t) => ['ICO_WORK', 'ICO_FINAL'].includes(t.status) && isWaiting(c, s(t)?.work_status)).length },
+      { label: 'รอ ITL', g: 'itl', n: open.filter((t) => t.status === 'ITL_WAIT').length },
+      { label: 'รอ IT MGR', g: 'itm', n: open.filter((t) => t.status === 'ITM_WAIT').length },
+      { label: 'รอหัวหน้างาน', g: 'mgr', n: open.filter((t) => t.status === 'OPEN' || t.status === 'MGR_WAIT').length },
     );
   } else if (role === 'ITL') {
     const back = open.filter((t) => W.isBouncedToItl(t, c.latest));
@@ -170,9 +199,9 @@ export function myWorkGroups(role: Role, c: Ctx): { mine: Group[]; others: { lab
     add('review', 'รอตรวจ / อนุมัติ', '🔎', review, (t) => `${note(t)} · ${s(t)?.repair_cost ? fmtBaht(s(t)?.repair_cost) : 'ไม่มีค่าใช้จ่าย'}`);
     add('direct', 'ส่งตรงถึงฉัน', '📥', direct);
     others.push(
-      { label: 'ICO กำลังทำ', n: open.filter((t) => t.status === 'ICO_WORK').length },
-      { label: 'รอ IT MGR', n: open.filter((t) => t.status === 'ITM_WAIT').length },
-      { label: 'อนุมัติแล้ว รอปิด', n: open.filter((t) => t.status === 'ICO_FINAL').length },
+      { label: 'ICO กำลังทำ', g: 'ico', n: open.filter((t) => t.status === 'ICO_WORK').length },
+      { label: 'รอ IT MGR', g: 'itm', n: open.filter((t) => t.status === 'ITM_WAIT').length },
+      { label: 'อนุมัติแล้ว รอปิด', g: 'final', n: open.filter((t) => t.status === 'ICO_FINAL').length },
     );
   } else {
     const pending = open.filter((t) => t.status === 'ITM_WAIT');
@@ -183,8 +212,8 @@ export function myWorkGroups(role: Role, c: Ctx): { mine: Group[]; others: { lab
       return `${clip(t.issue_detail, 40)} · ${cost} · ${waitLabel(stageStart(t), now)}`;
     });
     others.push(
-      { label: 'รอ ITL', n: open.filter((t) => t.status === 'ITL_WAIT').length },
-      { label: 'อนุมัติแล้ว รอปิด', n: open.filter((t) => t.status === 'ICO_FINAL').length },
+      { label: 'รอ ITL', g: 'itl', n: open.filter((t) => t.status === 'ITL_WAIT').length },
+      { label: 'อนุมัติแล้ว รอปิด', g: 'final', n: open.filter((t) => t.status === 'ICO_FINAL').length },
     );
   }
   // ด่วน / เลยกำหนด ขึ้นก่อนทุกกลุ่ม (ย้ายออกจากกลุ่มเดิม)
@@ -202,7 +231,7 @@ export function myWorkGroups(role: Role, c: Ctx): { mine: Group[]; others: { lab
   return { mine: groups.filter((g) => g.items.length), others: others.filter((o) => o.n > 0) };
 }
 
-export function myWorkText(user: StaffUser, c: Ctx, base: string): { text: string; count: number; nos: string[] } {
+export function myWorkText(user: StaffUser, c: Ctx, base: string): { text: string; count: number; nos: string[]; others: { label: string; n: number; g?: FindGroup }[] } {
   const { mine, others } = myWorkGroups(user.role, c);
   const count = mine.reduce((n, g) => n + g.items.length, 0);
   const lines: string[] = [`📋 งานของคุณ (${ROLE_LABEL[user.role]}) — ${count ? `${count} งาน` : 'ไม่มีงานค้าง 🎉'}`];
@@ -214,12 +243,14 @@ export function myWorkText(user: StaffUser, c: Ctx, base: string): { text: strin
   }
   if (others.length) lines.push('', `⏳ รอคนอื่น: ${others.map((o) => `${o.label} ${o.n}`).join(' · ')}`);
   lines.push('', `เปิดงานทั้งหมด: ${portalUrl(base, user.role)}`);
-  return { text: lines.join('\n'), count, nos: mine.flatMap((g) => g.items.map((x) => x.t.ticket_no)) };
+  return { text: lines.join('\n'), count, nos: mine.flatMap((g) => g.items.map((x) => x.t.ticket_no)), others };
 }
 
 function myWorkMessage(user: StaffUser, c: Ctx, base: string): LineMessage[] {
   const r = myWorkText(user, c, base);
-  const q: QuickItem[] = r.nos.slice(0, 10).map((no) => ({ label: no, data: pb({ a: 't', no }), display: no }));
+  const q: QuickItem[] = r.nos.slice(0, 8).map((no) => ({ label: no, data: pb({ a: 't', no }), display: no }));
+  // ปุ่มดูรายการงานที่รอคนอื่น (เช่น "รอของ/PR 1" → กดดูว่างานไหน)
+  for (const o of r.others) if (o.g) q.push({ label: `ดู${o.label} (${o.n})`, data: pb({ a: 'find', g: o.g }), display: `ดูงาน${o.label}` });
   q.push({ label: 'สรุปวันนี้', text: 'สรุปวันนี้' });
   return [text(r.text, q)];
 }
@@ -363,11 +394,84 @@ function confirmCard(no: string, p: BotIntent, ws: WorkStatusMaster[]): LineMess
   });
 }
 
+/* ─────────────────────────── ค้นหา / แสดงรายการงาน ─────────────────────────── */
+function findMessage(c: Ctx, group: FindGroup, query: string | null | undefined, base: string, user: StaffUser): LineMessage {
+  const s = (t: Ticket) => c.svc.get(t.ticket_no);
+  const pending = (t: Ticket) => !!STATUS_META[t.status]?.pending;
+  const test: Record<FindGroup, (t: Ticket) => boolean> = {
+    waiting: (t) => ['ICO_WORK', 'ICO_FINAL'].includes(t.status) && isWaiting(c, s(t)?.work_status),
+    itl: (t) => t.status === 'ITL_WAIT', itm: (t) => t.status === 'ITM_WAIT',
+    mgr: (t) => t.status === 'OPEN' || t.status === 'MGR_WAIT', ico: (t) => t.status === 'ICO_WORK',
+    final: (t) => t.status === 'ICO_FINAL', open: pending, urgent: (t) => pending(t) && isUrgent(t, s(t), c.now),
+    done: (t) => t.status === 'DONE', all: () => true,
+  };
+  const q = (query ?? '').trim().toLowerCase();
+  const hit = (t: Ticket) => !q || [t.ticket_no, t.department, t.requester_name, t.location, t.issue_detail, t.asset_id, s(t)?.asset_id, s(t)?.job_category, s(t)?.staff_name]
+    .some((v) => String(v ?? '').toLowerCase().includes(q));
+  const list = c.snap.tickets.filter((t) => test[group](t) && hit(t))
+    .sort((a, b) => group === 'done' || group === 'all' ? b.request_date.localeCompare(a.request_date) : stageStart(a).localeCompare(stageStart(b)));
+  const title = `🔎 ${FIND_LABEL[group]}${q ? ` · "${query!.trim()}"` : ''} — ${list.length} งาน`;
+  if (!list.length) return text(`${title}\nไม่พบงานตามเงื่อนไขนี้`, [{ label: 'งานของฉัน', text: 'งานของฉัน' }]);
+  const lines = [title, ''];
+  list.slice(0, 15).forEach((t, i) => {
+    const w = wsOf(c, s(t)?.work_status);
+    const parts = [clip(t.issue_detail, 36), `${t.requester_name} (${t.department})`];
+    if (w) parts.push(`${w.icon ?? ''}${w.name_th}${s(t)?.work_status_note ? `: ${clip(s(t)?.work_status_note, 30)}` : ''}`.trim());
+    else if (group === 'open' || group === 'all' || group === 'urgent') parts.push(STATUS_META[t.status]?.short ?? t.status);
+    if (pending(t)) parts.push(waitLabel(stageStart(t), c.now));
+    lines.push(`${i + 1}. ${t.ticket_no} · ${parts.join(' · ')}`);
+  });
+  if (list.length > 15) lines.push(`… อีก ${list.length - 15} งาน — ดูทั้งหมดในเว็บ ${portalUrl(base, user.role)}`);
+  return text(lines.join('\n'), [
+    ...list.slice(0, 10).map((t) => ({ label: t.ticket_no, data: pb({ a: 't', no: t.ticket_no }), display: t.ticket_no })),
+    { label: 'งานของฉัน', text: 'งานของฉัน' },
+  ]);
+}
+
+/* ─────────────────────────── สถิติ / จัดอันดับ ─────────────────────────── */
+function statsMessage(c: Ctx, dim: StatDim, range: keyof typeof RANGE_LABEL, query: string | null | undefined): LineMessage {
+  const since = rangeStart(c.now, range);
+  const s = (t: Ticket) => c.svc.get(t.ticket_no);
+  const q = (query ?? '').trim().toLowerCase();
+  const list = c.snap.tickets.filter((t) => t.request_date >= since && t.status !== 'REJECTED' && t.status !== 'CANCELLED')
+    .filter((t) => !q || [t.department, t.requester_name, t.issue_detail, t.asset_id, s(t)?.job_category].some((v) => String(v ?? '').toLowerCase().includes(q)));
+  const key = (t: Ticket): string => {
+    switch (dim) {
+      case 'department': return t.department || '-';
+      case 'category': return s(t)?.job_category || t.job_category || 'ยังไม่ระบุ';
+      case 'requester': return t.requester_name || '-';
+      case 'asset': return (s(t)?.asset_id || t.asset_id || '').trim().toUpperCase() || '(ไม่ระบุรหัส)';
+      case 'staff': return s(t)?.staff_name || 'ยังไม่มีผู้รับ';
+      case 'location': return t.location || '-';
+    }
+  };
+  const m = new Map<string, { n: number; open: number; cost: number }>();
+  for (const t of list) {
+    const k = key(t);
+    const v = m.get(k) ?? { n: 0, open: 0, cost: 0 };
+    v.n++; if (STATUS_META[t.status]?.pending) v.open++; v.cost += Number(s(t)?.repair_cost) || 0;
+    m.set(k, v);
+  }
+  const rows = [...m.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 10);
+  const title = `📈 จัดอันดับตาม${DIM_LABEL[dim]} · ${RANGE_LABEL[range]}${q ? ` · "${query!.trim()}"` : ''} (${list.length} งาน)`;
+  if (!rows.length) return text(`${title}\nไม่มีงานในช่วงนี้`);
+  const lines = [title, ''];
+  rows.forEach(([k, v], i) => lines.push(`${i + 1}. ${clip(k, 30)} — ${v.n} งาน${v.open ? ` (ค้าง ${v.open})` : ''}${v.cost ? ` · ${fmtBaht(v.cost)}` : ''}`));
+  if (m.size > 10) lines.push(`… อีก ${m.size - 10} รายการ`);
+  const q2 = (['department', 'category', 'asset'] as StatDim[]).filter((x) => x !== dim)
+    .map((x) => ({ label: `ตาม${DIM_LABEL[x]}`, data: pb({ a: 'stats', dm: x, r: range }), display: `จัดอันดับตาม${DIM_LABEL[x]} ${RANGE_LABEL[range]}` }));
+  return text(lines.join('\n'), [...q2, { label: 'งานของฉัน', text: 'งานของฉัน' }]);
+}
+
 /* ─────────────────────────── Gemini prompt ─────────────────────────── */
 export const INTENT_SCHEMA = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: ['my_work', 'ticket', 'summary', 'decide', 'set_status', 'status_menu', 'help', 'answer'] },
+    action: { type: 'string', enum: ['my_work', 'ticket', 'summary', 'decide', 'set_status', 'status_menu', 'help', 'answer', 'find', 'stats'] },
+    dimension: { type: 'string', enum: ['department', 'category', 'requester', 'asset', 'staff', 'location'], nullable: true },
+    range: { type: 'string', enum: ['today', 'week', 'month', 'year', 'all'], nullable: true },
+    group: { type: 'string', enum: ['waiting', 'itl', 'itm', 'mgr', 'ico', 'final', 'open', 'urgent', 'done', 'all'], nullable: true },
+    query: { type: 'string', nullable: true },
     ticket_no: { type: 'string', nullable: true },
     decision: { type: 'string', enum: ['approve', 'back_ico', 'back_itl', 'cancel'], nullable: true },
     status_code: { type: 'string', nullable: true },
@@ -384,9 +488,18 @@ function aiPrompt(user: StaffUser, ws: WorkStatusMaster[]): string {
     `ผู้ใช้คนนี้คือ ${user.display_name} บทบาท ${user.role} (${ROLE_LABEL[user.role]})`,
     'หน้าที่: อ่านข้อความภาษาไทย/อังกฤษ แล้วตอบเป็น JSON ตาม schema เท่านั้น ห้ามแต่งข้อมูลงานเอง',
     'action:',
-    '- my_work: ถามงานค้าง/งานของฉัน/มีอะไรต้องทำ/รออนุมัติกี่งาน',
+    '- my_work: ถามงานค้าง/งานของฉัน/มีอะไรต้องทำ (ภาพรวมของตัวเอง)',
+    '- find: ถามว่า "งานไหน/เคสไหน/มีอะไรบ้าง" ของกลุ่มใดกลุ่มหนึ่ง หรือค้นตามแผนก/ผู้แจ้ง/รหัสทรัพย์สิน/อุปกรณ์',
+    '    group: waiting=รอของ/รอ PR/รอใบเสนอราคา/รอผู้ขาย, itl=รอ ITL, itm=รอ IT Manager/รออนุมัติ, mgr=รอหัวหน้างาน, ico=ICO กำลังทำ,',
+    '           final=อนุมัติแล้วรอปิดงาน, open=งานค้างทั้งหมด, urgent=ด่วน/เลยกำหนด, done=ปิดแล้ว, all=ทุกงาน (ค้นประวัติ)',
+    '    query: คำค้นสั้นๆ ถ้ามี เช่น ชื่อแผนก "QS", ชื่อคน, รหัส "CP-HR-012", คำว่า "ปริ้นเตอร์" (ไม่มีให้เป็น null)',
+    '    ตัวอย่าง: "งานที่รอ PR เคสไหน" → find waiting · "แผนก QS มีงานค้างอะไร" → find open query "QS" · "CP-HR-012 เคยซ่อมไหม" → find all query "CP-HR-012"',
     '- ticket: ถามรายละเอียดหรือความคืบหน้าของงานใดงานหนึ่ง (ต้องมี ticket_no)',
-    '- summary: ขอสรุป/สถิติ/ยอดค่าใช้จ่าย (period = today | week | month ค่าเริ่มต้น today)',
+    '- summary: ขอสรุปภาพรวม/ยอดค่าใช้จ่ายรวม (period = today | week | month ค่าเริ่มต้น today)',
+    '- stats: ถาม "ใคร/แผนกไหน/อะไร/เครื่องไหน มากสุด/บ่อยสุด" หรือขอจัดอันดับ',
+    '    dimension: department=แผนก, category=ประเภทงาน/อุปกรณ์, requester=ผู้แจ้ง, asset=เครื่อง/รหัสทรัพย์สิน, staff=เจ้าหน้าที่ผู้ทำ, location=สถานที่',
+    '    range: today | week | month | year | all (ค่าเริ่มต้น month) · query: กรองเพิ่ม ถ้ามี',
+    '    ตัวอย่าง: "แผนกไหนแจ้งเยอะสุดเดือนนี้" → stats department month · "ปีนี้เสียอะไรบ่อยสุด" → stats category year · "เครื่องไหนซ่อมบ่อย" → stats asset all',
     '- decide: สั่งอนุมัติ/ตีกลับ/ยกเลิกงาน (ต้องมี ticket_no และ decision; ตีกลับ/ยกเลิก ใส่เหตุผลใน note ถ้ามี)',
     '- set_status: สั่งอัปเดตสถานะหน้างาน (ต้องมี ticket_no และ status_code จากรายการด้านล่าง; รายละเอียดเพิ่มเติม เช่น เลข PR ใส่ note)',
     '- status_menu: อยากอัปเดตสถานะแต่ไม่ระบุว่าเป็นสถานะอะไร (ต้องมี ticket_no)',
@@ -412,6 +525,8 @@ function helpMessage(user: StaffUser | null, base: string): LineMessage {
     '• "งานของฉัน" — งานที่ต้องทำ เรียงตามความเร่งด่วน',
     `• พิมพ์เลขงาน เช่น "2612-1" — ดูรายละเอียด${user.role === 'ICO' ? ' / อัปเดตสถานะ' : ' / อนุมัติ'}`,
     '• "สรุปวันนี้" / "สรุปสัปดาห์นี้" / "สรุปเดือนนี้"',
+    '• ถามหางาน เช่น "งานที่รอ PR เคสไหน", "แผนก QS มีงานค้างอะไร", "CP-HR-012 เคยซ่อมไหม"',
+    '• ถามสถิติ เช่น "แผนกไหนแจ้งเยอะสุดเดือนนี้", "ปีนี้เสียอะไรบ่อยสุด", "เครื่องไหนซ่อมบ่อย"',
     '• พิมพ์ประโยคปกติได้ เช่น "อัปเดต 2612-1 รอของ PR", "อนุมัติ 2612-3"',
     '  (การเปลี่ยนข้อมูลจากข้อความอิสระ จะมีปุ่มให้ยืนยันก่อนเสมอ)',
     '• "ยกเลิกเชื่อม LINE" — เลิกผูกบัญชีนี้',
@@ -466,6 +581,15 @@ async function run(d: BotDeps, user: StaffUser, it: BotIntent, lineUserId: strin
       await d.store.setPending(lineUserId, { kind: 'confirm', payload });
       return [confirmCard(no, payload, c.ws)];
     }
+    case 'stats': {
+      const dim = (it.dimension && it.dimension in DIM_LABEL ? it.dimension : 'department') as StatDim;
+      const r = (it.range && it.range in RANGE_LABEL ? it.range : 'month') as keyof typeof RANGE_LABEL;
+      return [statsMessage(await loadCtx(d), dim, r, it.query)];
+    }
+    case 'find': {
+      const g = (it.group && it.group in FIND_LABEL ? it.group : 'open') as FindGroup;
+      return [findMessage(await loadCtx(d), g, it.query, d.baseUrl, user)];
+    }
     default:
       return [text('ขออภัยครับ ไม่เข้าใจคำสั่ง ลองพิมพ์ "ช่วยเหลือ"')];
   }
@@ -511,6 +635,13 @@ export async function handleEvent(d: BotDeps, ev: LineEvent): Promise<BotReply> 
       const p = new URLSearchParams(ev.postback?.data ?? '');
       const a = p.get('a');
       const no = normTicketNo(p.get('no'));
+      if (a === 'stats') {
+        return out(await run(d, user, { action: 'stats', dimension: p.get('dm') as StatDim, range: p.get('r') as BotIntent['range'] }, lineUserId));
+      }
+      if (a === 'find') {
+        const g = p.get('g') as FindGroup;
+        return out(await run(d, user, { action: 'find', group: g in FIND_LABEL ? g : 'open', query: p.get('q') }, lineUserId));
+      }
       if (a === 'no') { await d.store.clearPending(lineUserId); return out([text('ยกเลิกแล้วครับ', [{ label: 'งานของฉัน', text: 'งานของฉัน' }])]); }
       if (a === 'ok') {
         const pend = await d.store.getPending(lineUserId);
