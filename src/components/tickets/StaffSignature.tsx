@@ -198,14 +198,40 @@ export function MySignatureDialog({ userId, open, onClose, onSaved }: {
  * แถบลายเซ็นในหน้าจัดการงาน — แนบลายเซ็นประจำตัวไปกับการส่งต่อ/อนุมัติ
  * ลายเซ็นที่แนบจะถูกวางบนใบงาน FM-IC-001 (PDF) ในช่องของ ICO / ITL / IT Manager
  */
-export function StaffSignature({ userId, roleLabel, attach, onAttach, onUrl }: {
+export function StaffSignature({ userId, roleLabel, attach, onAttach, onUrl, compact }: {
   userId: string; roleLabel: string; attach: boolean; onAttach: (v: boolean) => void; onUrl: (url: string | null) => void;
+  /** แถบเล็กบรรทัดเดียว สำหรับท้ายใบงาน (ติ๊ก + รูปเล็ก กดรูปเพื่อแก้) */
+  compact?: boolean;
 }) {
   const { url, loaded } = useMySignature(userId);
   const [open, setOpen] = useState(false);
   useEffect(() => { onUrl(url); }, [url, onUrl]);
 
   if (!loaded) return null;
+  const dialog = <MySignatureDialog userId={userId} open={open} onClose={() => setOpen(false)} onSaved={() => onAttach(true)} />;
+  if (compact) return (
+    <div className="flex items-center gap-1.5" data-testid="staff-signature">
+      {url ? (
+        <>
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[13px] text-ink" title={`แนบลายเซ็น${roleLabel}ลงใบงาน (PDF)`}>
+            <input type="checkbox" checked={attach} onChange={(e) => onAttach(e.target.checked)} className="size-4 accent-[var(--brand)]" data-testid="sig-attach" />
+            แนบลายเซ็น
+          </label>
+          <button type="button" onClick={() => setOpen(true)} title="แก้ลายเซ็น" aria-label="แก้ลายเซ็น"
+            className="rounded-md bg-white px-1.5 ring-1 ring-line transition hover:ring-brand">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={url} alt="ลายเซ็นของฉัน" className={`h-7 max-w-24 object-contain ${attach ? '' : 'opacity-40'}`} />
+          </button>
+        </>
+      ) : (
+        <button type="button" onClick={() => setOpen(true)} data-testid="sig-add" title={`ยังไม่มีลายเซ็น — เซ็นครั้งเดียว ระบบวางลงช่อง${roleLabel}ใน PDF ให้ทุกงาน`}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-line-strong px-2.5 text-[13px] font-medium text-brand-d hover:bg-brand-pale">
+          <PenLine className="size-3.5" aria-hidden />เพิ่มลายเซ็น
+        </button>
+      )}
+      {dialog}
+    </div>
+  );
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface-2 px-3 py-2" data-testid="staff-signature">
       {url ? (

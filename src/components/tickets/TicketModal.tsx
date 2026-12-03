@@ -226,48 +226,51 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
 
   /* ───── footer ───── */
   const showDecisionBox = (portal === 'ITL' && A.itlCanDecide) || (portal === 'ITM' && A.itmCanDecide) || (portal === 'ITL' && A.itlCanSaveWork && !A.isApproved);
+  const missing = formEditable && form ? workMissing(form) : [];
+  const showSig = !!user && ((portal === 'ICO' && icoEdit && !A.isApproved) || (portal === 'ITL' && A.itlCanDecide) || (portal === 'ITM' && A.itmCanDecide));
+  /* ท้ายใบงาน: บรรทัดเดียว (ลายเซ็น · สถานะช่องบังคับ · ปุ่ม) — ไม่กินพื้นที่ฟอร์ม */
   const footer = (
-    <div className="flex w-full flex-col gap-3">
+    <div className="flex w-full flex-col gap-2">
       {showDecisionBox && (
         <Textarea value={decision} onChange={(e) => setDecision(e.target.value)} rows={2} maxLength={1000} data-testid="decision-comment" aria-label="ความเห็นประกอบการพิจารณา"
-          placeholder={portal === 'ITM' ? 'ความเห็น IT Manager (จำเป็นเมื่อตีกลับ/ยกเลิก)…' : 'ความเห็นหัวหน้า ICO (จำเป็นเมื่อตีกลับ)…'} />
+          className="min-h-0 py-2" placeholder={portal === 'ITM' ? 'ความเห็น IT Manager (จำเป็นเมื่อตีกลับ/ยกเลิก)…' : 'ความเห็นหัวหน้า ICO (จำเป็นเมื่อตีกลับ)…'} />
       )}
-      {formEditable && form && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px]" data-testid="work-summary" aria-live="polite">
-          <span className="text-sub">สรุปที่จะบันทึก:</span>
-          {workSummary(form).map((x) => <span key={x} className="rounded-full bg-surface px-2.5 py-0.5 text-ink ring-1 ring-line">{x}</span>)}
-          {workMissing(form).length > 0
-            ? workMissing(form).map((m) => (
-              <button key={m.id} type="button" onClick={() => jumpTo(m.id)} data-testid={`missing-${m.id}`}
-                className="inline-flex items-center gap-1 rounded-full bg-[var(--err-bg)] px-2.5 py-0.5 font-medium text-[var(--err-fg)] hover:underline">
-                <CircleAlert className="size-3.5" aria-hidden />ยังไม่ได้กรอก: {m.label}
-              </button>))
-            : <span className="inline-flex items-center gap-1 font-medium text-ok"><Check className="size-3.5" aria-hidden />กรอกช่องบังคับครบแล้ว</span>}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {showSig && user && (
+          <StaffSignature compact userId={user.id} roleLabel={portal === 'ICO' ? ' ICO ' : portal === 'ITL' ? ' ITL ' : ' IT Manager '}
+            attach={sigOn} onAttach={setSigOn} onUrl={setMySig} />
+        )}
+        {formEditable && form && (
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px]" data-testid="work-summary" aria-live="polite" title={workSummary(form).join(' · ')}>
+            {missing.length > 0
+              ? missing.map((m) => (
+                <button key={m.id} type="button" onClick={() => { setTab('work'); jumpTo(m.id); }} data-testid={`missing-${m.id}`}
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--err-bg)] px-2.5 py-0.5 font-medium text-[var(--err-fg)] hover:underline">
+                  <CircleAlert className="size-3.5" aria-hidden />ยังไม่กรอก: {m.label}
+                </button>))
+              : <span className="inline-flex items-center gap-1 font-medium text-ok"><Check className="size-3.5" aria-hidden />ช่องบังคับครบ</span>}
+          </div>
+        )}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {!inline && <Button variant="ghost" onClick={onClose}>ปิด</Button>}
+          {portal === 'ICO' && A.icoCanDirectForward && <Button variant="ghost" onClick={icoDirect} loading={busy} data-testid="btn-direct" className="text-[var(--warn-fg)]"><ArrowLeftRight className="size-4" />ส่งตรง ITL</Button>}
+          {portal === 'ICO' && icoEdit && <>
+            <Button variant="secondary" onClick={icoSave(false)} loading={busy} data-testid="btn-save-draft"><Save className="size-4" />{A.isApproved ? 'บันทึกความคืบหน้า' : 'บันทึกร่าง'}</Button>
+            {!A.isApproved && <Button onClick={icoSave(true)} loading={busy} data-testid="btn-send-itl"><Send className="size-4" />บันทึกและส่ง ITL</Button>}
+          </>}
+          {portal === 'ICO' && A.icoCanClose && <Button variant="success" onClick={icoClose} loading={busy} data-testid="btn-close-work"><Check className="size-4" />ปิดงาน</Button>}
+          {portal === 'ITL' && A.itlCanSaveWork && <Button variant="secondary" onClick={itlSave} loading={busy} data-testid="btn-itl-save"><Save className="size-4" />บันทึกงาน</Button>}
+          {portal === 'ITL' && A.itlCanDecide && <>
+            <Button variant="danger" onClick={itlDecide('BACK_TO_ICO')} loading={busy} data-testid="btn-itl-back"><Undo2 className="size-4" />ตีกลับ ICO</Button>
+            <Button variant="success" onClick={itlDecide('ITL_APPROVE')} loading={busy} data-testid="btn-itl-approve"><Check className="size-4" />อนุมัติ</Button>
+          </>}
+          {portal === 'ITM' && A.itmCanDecide && <>
+            <Button variant="ghost" onClick={itmDecide('CANCELLED')} loading={busy} data-testid="btn-itm-cancel" className="text-err"><XCircle className="size-4" />ยกเลิกงาน</Button>
+            {A.itmCanBackToIco && <Button variant="danger" onClick={itmDecide('BACK_TO_ICO')} loading={busy} data-testid="btn-itm-back-ico"><Undo2 className="size-4" />ตีกลับ ICO</Button>}
+            <Button variant="warn" onClick={itmDecide('BACK_TO_ITL')} loading={busy} data-testid="btn-itm-back-itl"><CornerUpLeft className="size-4" />ตีกลับ ITL</Button>
+            <Button variant="success" onClick={itmDecide('ITM_APPROVE')} loading={busy} data-testid="btn-itm-approve"><Check className="size-4" />อนุมัติ</Button>
+          </>}
         </div>
-      )}
-      {user && ((portal === 'ICO' && icoEdit && !A.isApproved) || (portal === 'ITL' && A.itlCanDecide) || (portal === 'ITM' && A.itmCanDecide)) && (
-        <StaffSignature userId={user.id} roleLabel={portal === 'ICO' ? ' ICO ' : portal === 'ITL' ? ' ITL ' : ' IT Manager '}
-          attach={sigOn} onAttach={setSigOn} onUrl={setMySig} />
-      )}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button variant="secondary" onClick={onClose}>ปิดหน้าต่าง</Button>
-        {portal === 'ICO' && icoEdit && <>
-          <Button variant="secondary" onClick={icoSave(false)} loading={busy} data-testid="btn-save-draft"><Save className="size-4" />{A.isApproved ? 'บันทึกความคืบหน้า' : 'บันทึกร่าง'}</Button>
-          {!A.isApproved && <Button onClick={icoSave(true)} loading={busy} data-testid="btn-send-itl"><Send className="size-4" />บันทึกและส่ง ITL</Button>}
-        </>}
-        {portal === 'ICO' && A.icoCanDirectForward && <Button variant="warn" onClick={icoDirect} loading={busy} data-testid="btn-direct"><ArrowLeftRight className="size-4" />ส่งตรง ITL</Button>}
-        {portal === 'ICO' && A.icoCanClose && <Button variant="success" onClick={icoClose} loading={busy} data-testid="btn-close-work"><Check className="size-4" />ปิดงาน</Button>}
-        {portal === 'ITL' && A.itlCanSaveWork && <Button variant="secondary" onClick={itlSave} loading={busy} data-testid="btn-itl-save"><Save className="size-4" />บันทึกงาน</Button>}
-        {portal === 'ITL' && A.itlCanDecide && <>
-          <Button variant="danger" onClick={itlDecide('BACK_TO_ICO')} loading={busy} data-testid="btn-itl-back"><Undo2 className="size-4" />ตีกลับ ICO</Button>
-          <Button variant="success" onClick={itlDecide('ITL_APPROVE')} loading={busy} data-testid="btn-itl-approve"><Check className="size-4" />อนุมัติ</Button>
-        </>}
-        {portal === 'ITM' && A.itmCanDecide && <>
-          <Button variant="ghost" onClick={itmDecide('CANCELLED')} loading={busy} data-testid="btn-itm-cancel" className="text-err"><XCircle className="size-4" />ยกเลิกงาน</Button>
-          {A.itmCanBackToIco && <Button variant="danger" onClick={itmDecide('BACK_TO_ICO')} loading={busy} data-testid="btn-itm-back-ico"><Undo2 className="size-4" />ตีกลับ ICO</Button>}
-          <Button variant="warn" onClick={itmDecide('BACK_TO_ITL')} loading={busy} data-testid="btn-itm-back-itl"><CornerUpLeft className="size-4" />ตีกลับ ITL</Button>
-          <Button variant="success" onClick={itmDecide('ITM_APPROVE')} loading={busy} data-testid="btn-itm-approve"><Check className="size-4" />อนุมัติ</Button>
-        </>}
       </div>
     </div>
   );
@@ -314,10 +317,13 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
           })}
         </div>
 
-        <Tabs className="mt-4" value={tab} onChange={setTab} tabs={[
+        {/* แถบแท็บติดบนเสมอตอนเลื่อนฟอร์ม (ไม่หลุดไปกับเนื้อหา) */}
+        <div className="sticky -top-4 z-10 -mx-5 mt-3 bg-surface px-5 pt-1">
+        <Tabs value={tab} onChange={setTab} tabs={[
           { id: 'work', label: 'จัดการงาน' }, { id: 'req', label: 'คำขอ' },
           { id: 'log', label: 'คุยในทีม / ประวัติ', count: chatCount }, { id: 'results', label: 'ผลพิจารณา' },
         ]} />
+        </div>
 
         <div className="pt-4">
           {tab === 'req' && (
@@ -416,7 +422,7 @@ function Frame({ inline, onClose, title, subtitle, footer, children }: {
   if (!inline) return <Modal open onClose={onClose} size="xl" title={title} subtitle={subtitle} footer={footer}>{children}</Modal>;
   return (
     <section aria-label="ใบงาน" data-testid="ticket-panel"
-      className="sticky top-[76px] flex max-h-[calc(100dvh-96px)] min-h-[420px] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+      className="sticky top-[76px] flex h-[calc(100dvh-92px)] min-h-[420px] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
       <header className="flex items-start gap-3 border-b border-line px-5 py-3.5">
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-lg font-semibold text-ink">{title}</h2>
@@ -425,7 +431,7 @@ function Frame({ inline, onClose, title, subtitle, footer, children }: {
         <button type="button" onClick={onClose} aria-label="ปิดใบงาน" data-testid="panel-close" className="rounded-lg p-1.5 text-sub hover:bg-surface-3 hover:text-ink"><XIcon className="size-5" /></button>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
-      {footer && <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-surface-2 px-5 py-3">{footer}</footer>}
+      {footer && <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-surface-2 px-4 py-2.5">{footer}</footer>}
     </section>
   );
 }

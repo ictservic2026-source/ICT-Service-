@@ -4,6 +4,7 @@
  * หน้าทุกหน้าใช้ผ่าน hooks ใน src/hooks (useServices, useSession, useSnapshot, useToast, useConfirm, useTheme)
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { getSupabase } from '@/lib/supabase/client';
 import type { Profile } from '@/types';
 import { getAutomation, type AutomationService } from '@/lib/automation';
 import { configProblem, dataSource, getActions, getAuth, getRepository, type DataSource } from '@/lib/services';
@@ -79,7 +80,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     inflight.current = true;
     if (first) setLoading(true);
     try {
-      const snap = await services.repo.snapshot();
+      let snap: Snapshot;
+      try {
+        snap = await services.repo.snapshot();
+      } catch (e1) {
+        // เปิดจากลิงก์อีเมล/แท็บที่ค้างนาน: คำขอแรกอาจออกไปก่อน session ต่ออายุเสร็จ → "permission denied"
+        // ต่ออายุ session แล้วลองใหม่ 1 ครั้งก่อนแจ้ง error (เดิมต้องรอรอบ 30 วิ)
+        if (my !== seq.current) return;
+        if (services.source === 'supabase') { try { await getSupabase().auth.refreshSession(); } catch { /* ignore */ } }
+        await new Promise((r) => setTimeout(r, 800));
+        if (my !== seq.current) return;
+        try { snap = await services.repo.snapshot(); } catch { throw e1; }
+      }
       if (my !== seq.current) return; // มี refresh ใหม่กว่า — ทิ้งผลรอบนี้
       services.actions.wsMaster = snap.workStatus;
       const prev = snapRef.current;
