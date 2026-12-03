@@ -14,7 +14,8 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function validSignature(raw: string, sig: string | null): boolean {
-  const secret = process.env.LINE_CHANNEL_SECRET;
+  // trim: กันเว้นวรรค/ขึ้นบรรทัดที่ติดมาตอนวางค่าใน Vercel
+  const secret = process.env.LINE_CHANNEL_SECRET?.trim();
   if (!secret || !sig) return false;
   const want = Buffer.from(createHmac('sha256', secret).update(raw).digest('base64'));
   const got = Buffer.from(sig);
@@ -24,6 +25,8 @@ function validSignature(raw: string, sig: string | null): boolean {
 export async function POST(req: Request) {
   const raw = await req.text();
   if (!validSignature(raw, req.headers.get('x-line-signature'))) {
+    const sec = process.env.LINE_CHANNEL_SECRET ?? '';
+    console.error('[line/webhook] ลายเซ็นไม่ตรง', { hasSignature: !!req.headers.get('x-line-signature'), secretLength: sec.length, secretTrimmedLength: sec.trim().length });
     return NextResponse.json({ error: 'invalid signature' }, { status: 401 });
   }
   const url = process.env.N8N_BOT_WEBHOOK_URL;
@@ -50,6 +53,13 @@ export async function POST(req: Request) {
   return NextResponse.json({ ok: true });
 }
 
+/** ตรวจการตั้งค่า (ไม่เปิดเผยค่าลับ): secret ของ LINE ต้องยาว 32 ตัว */
 export function GET() {
-  return NextResponse.json({ ok: true, hint: 'LINE webhook endpoint — ใช้ POST' });
+  const sec = process.env.LINE_CHANNEL_SECRET ?? '';
+  return NextResponse.json({
+    ok: true, hint: 'LINE webhook endpoint — ใช้ POST',
+    line_channel_secret: sec ? `ตั้งแล้ว (ยาว ${sec.trim().length} ตัว${sec.length !== sec.trim().length ? ', มีเว้นวรรคติดมา' : ''}${/^[0-9a-f]{32}$/.test(sec.trim()) ? '' : ', รูปแบบไม่ใช่ 32 ตัว 0-9a-f'})` : 'ยังไม่ได้ตั้ง',
+    n8n_bot_webhook: process.env.N8N_BOT_WEBHOOK_URL ? 'ตั้งแล้ว' : 'ยังไม่ได้ตั้ง',
+    bot_api_secret: process.env.BOT_API_SECRET ? 'ตั้งแล้ว' : 'ยังไม่ได้ตั้ง',
+  });
 }
