@@ -381,7 +381,7 @@ export function icoClose(t: Ticket, svc: TicketService | null, input: CloseInput
     }],
     event: baseEvent(t, ctx, 'DONE', 'CLOSED', 'DONE', {
       staff_name: staff, close_summary: direct ? '' : summary, close_result: input.result || '',
-      finish_date: finish, repair_cost: svc?.repair_cost || 0, closed_at: iso(ctx),
+      finish_date: finish, repair_cost: svc?.repair_cost || 0, closed_at: iso(ctx), action_detail: svc?.action_detail || '',
       survey_link: self ? '' : surveyLink(t, ctx),
       survey_required: !self,
     }),

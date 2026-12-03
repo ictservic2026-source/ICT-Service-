@@ -55,6 +55,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [confirmState, setConfirmState] = useState<(ConfirmOptions & { resolve: (v: boolean) => void }) | null>(null);
   const wanted = useRef(false);
+  const authWait = useRef(0);
   const seq = useRef(0);
 
   // สร้าง services ฝั่ง client เท่านั้น (Mock ใช้ localStorage)
@@ -80,29 +81,57 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     inflight.current = true;
     if (first) setLoading(true);
     try {
-      let snap: Snapshot;
-      try {
-        snap = await services.repo.snapshot();
-      } catch (e1) {
-        // เปิดจากลิงก์อีเมล/แท็บที่ค้างนาน: คำขอแรกอาจออกไปก่อน session ต่ออายุเสร็จ → "permission denied"
-        // ต่ออายุ session แล้วลองใหม่ 1 ครั้งก่อนแจ้ง error (เดิมต้องรอรอบ 30 วิ)
+      let snap: Snapshot | null = null;
+      let lastErr: unknown = null;
+      // เปิดจากลิงก์อีเมล/แท็บใหม่/แท็บค้างนาน: คำขอแรกอาจออกไปก่อนการล็อกอินพร้อม (token หมดอายุ/กำลังต่ออายุ)
+      // → ฐานข้อมูลตอบ "permission denied" — รอ session ให้พร้อมแล้วลองใหม่เงียบๆ (สูงสุด 4 ครั้ง ~6 วิ) ก่อนแจ้ง error
+      for (let attempt = 0; attempt < 4 && !snap; attempt++) {
+        if (attempt > 0) {
+          await new Promise((r) => setTimeout(r, 500 * attempt));
+          if (services.source === 'supabase') {
+            try {
+              const { data } = await getSupabase().auth.getSession();
+              if (data.session && (data.session.expires_at ?? 0) * 1000 < Date.now() + 30_000) await getSupabase().auth.refreshSession();
+            } catch { /* ignore */ }
+          }
+        } else if (services.source === 'supabase') {
+          try { await getSupabase().auth.getSession(); } catch { /* ignore */ }
+        }
         if (my !== seq.current) return;
-        if (services.source === 'supabase') { try { await getSupabase().auth.refreshSession(); } catch { /* ignore */ } }
-        await new Promise((r) => setTimeout(r, 800));
-        if (my !== seq.current) return;
-        try { snap = await services.repo.snapshot(); } catch { throw e1; }
+        try { snap = await services.repo.snapshot(); } catch (e) { lastErr = e; }
       }
+      if (!snap) throw lastErr;
       if (my !== seq.current) return; // มี refresh ใหม่กว่า — ทิ้งผลรอบนี้
       services.actions.wsMaster = snap.workStatus;
       const prev = snapRef.current;
       if (!prev || JSON.stringify(prev) !== JSON.stringify(snap)) { snapRef.current = snap; setSnapshot(snap); }
-      errRef.current = false; setSnapshotError(null);
+      errRef.current = false; setSnapshotError(null); authWait.current = 0;
     } catch (e) {
-      if (my === seq.current) { errRef.current = true; setSnapshotError(e instanceof Error ? e.message : String(e)); }
+      if (my !== seq.current) return;
+      const msg = e instanceof Error ? e.message : String(e);
+      // ล็อกอินยังไม่พร้อม (token หมดอายุระหว่างพักเครื่อง/เน็ตเพิ่งกลับมา) → ไม่ขึ้นตัวแดง ลองใหม่ทุก 5 วิ ไม่เกิน 1 นาที
+      if (/permission denied|JWT|401/i.test(msg) && authWait.current < 12) {
+        authWait.current++;
+        window.setTimeout(() => { if (wanted.current) void refresh(); }, 5000);
+        return;
+      }
+      errRef.current = true; setSnapshotError(msg);
     } finally {
       if (my === seq.current) { inflight.current = false; setLoading(false); }
     }
   }, [services]);
+
+  // ติดตามสถานะล็อกอินของ Supabase:
+  //  - ต่ออายุ token / ล็อกอินใหม่ แล้วเคยโหลดไม่สำเร็จ → โหลดใหม่ทันที (ไม่ต้องรอรอบ 30 วิ)
+  //  - session หลุด (เช่น ล็อกเอาต์จากอีกแท็บ) → กลับหน้าเข้าสู่ระบบ แทนการค้างข้อความ "permission denied"
+  useEffect(() => {
+    if (!services || services.source !== 'supabase') return;
+    const { data } = getSupabase().auth.onAuthStateChange((ev) => {
+      if (ev === 'SIGNED_OUT') { setUser(null); return; }
+      if ((ev === 'TOKEN_REFRESHED' || ev === 'SIGNED_IN') && errRef.current && wanted.current) { errRef.current = false; void refresh(); }
+    });
+    return () => data.subscription.unsubscribe();
+  }, [services, refresh]);
 
   // เรียกซ้ำได้โดยไม่วนลูป: ไม่โหลดซ้ำถ้ามี snapshot แล้ว / กำลังโหลด / เพิ่งโหลดล้มเหลว (ให้กดรีเฟรชเองแทน)
   const ensureSnapshot = useCallback(() => {

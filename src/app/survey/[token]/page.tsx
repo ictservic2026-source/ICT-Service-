@@ -9,7 +9,7 @@ import { Card } from '@/components/ui/Card';
 import { Field, Textarea } from '@/components/ui/Field';
 import { PageLoading } from '@/components/ui/Spinner';
 import { SignaturePad, type SignatureHandle, type SignatureState } from '@/components/ui/SignaturePad';
-import { ScoreChoice } from '@/components/survey/ScoreChoice';
+import { ScoreSlider } from '@/components/survey/ScoreSlider';
 import { SURVEY_ITEMS } from '@/lib/constants';
 import { isWellFormedToken } from '@/lib/utils/token';
 import { fmtShortDate, gradeOf } from '@/lib/utils/format';
@@ -124,7 +124,7 @@ export default function SurveyPage() {
             <>
               <div className="space-y-3">
                 {SURVEY_ITEMS.map((it, i) => (
-                  <ScoreChoice key={it.n} n={it.n} label={it.label} max={it.max} value={scores[i]}
+                  <ScoreSlider key={it.n} n={it.n} label={it.label} max={it.max} value={scores[i]}
                     onChange={(v) => setScores((s) => s.map((x, j) => (j === i ? v : x)) as Scores)} />
                 ))}
               </div>
