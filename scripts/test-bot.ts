@@ -162,6 +162,22 @@ async function main() {
     }
   }
 
+  // ค้นตามความหมาย: query ไม่ตรงตัว แต่ keywords ตรง → เจอ (รวมงานที่ปิดแล้ว)
+  r = await handleIntent(d, U('1'), 'r', { action: 'find', query: 'เปลี่ยน UPS', keywords: ['UPS', 'แบต'] });
+  ok(/ICT-\d{4}-\d+/.test(txt(r)) && !txt(r).includes('ไม่พบ'), 'find "เปลี่ยน UPS" + keywords → เจอเคส UPS');
+  console.log('--- UPS ---\n' + txt(r).slice(0, 300));
+  {
+    let seen = '';
+    const dAI = { ...d, ai: { async json() { return { action: 'find', query: 'เปลี่ยนแบตอุปกรณ์สำรองไฟ', keywords: ['zzzz'] }; }, async write(_s: string, t: string) { seen = t; return 'x'; } } };
+    await handleEvent(dAI, msg(U('1'), 'เปลี่ยนแบตอ่ะ ที่เคยทำ'));
+    ok(seen.includes('ไม่ตรงตัวอักษร') && seen.includes('ICT-'), 'คำค้นไม่ตรง → ส่งทุกงานให้ AI คัดตามความหมาย');
+  }
+
+  // พิมพ์สะกดผิด: "อแด็ปเตอ" ต้องเจองานที่เขียน "อะแดปเตอร์"
+  r = await handleIntent(d, U('1'), 'r', { action: 'find', query: 'อแด็ปเตอ' });
+  ok(!txt(r).includes('ไม่พบ') && /ICT-\d{4}-\d+/.test(txt(r)), 'สะกดผิด "อแด็ปเตอ" → เจองานอะแดปเตอร์');
+  console.log('--- adapter ---\n' + txt(r).slice(0, 250));
+
   // อนุมัติพร้อมความเห็น
   {
     const j2 = (await repo.snapshot()).tickets.find((t) => t.status === 'ITL_WAIT');
@@ -172,6 +188,50 @@ async function main() {
       const a2 = await repo.getTicket(j2.ticket_no);
       ok(a2?.status === 'ITM_WAIT' && a2?.itl_comment === 'ตรวจแล้ว ราคาเหมาะสม', 'อนุมัติพร้อมความเห็นสำเร็จ');
     } else fails.push('ไม่มีงาน ITL_WAIT เหลือให้ทดสอบความเห็น');
+  }
+
+  // โหมดเลขา: Gemini เรียกเครื่องมือเอง (ค้น → เปิดเคส → ตอบ) + จำบทสนทนา + เสนออนุมัติได้แค่ส่งการ์ด
+  {
+    const mem: { role: 'user' | 'model'; content: string }[] = [];
+    const st2: BotStore = { ...store, async history() { return [...mem]; }, async remember(_i, q, a) { mem.push({ role: 'user', content: q }, { role: 'model', content: a }); }, async forget() { mem.length = 0; } };
+    const snap = await repo.snapshot();
+    const any = snap.tickets[0];
+    const itm = snap.tickets.find((t) => t.status === 'ITM_WAIT');
+    let round = 0; let toolOut = ''; let sawHistory = 0;
+    const agentAI = {
+      async json() { return { action: 'help' }; }, async write() { return 'fallback'; },
+      async chat(_sys: string, contents: { role: string; parts: Record<string, unknown>[] }[]) {
+        sawHistory = Math.max(sawHistory, contents.length);
+        const lastParts = contents[contents.length - 1].parts;
+        const fr = lastParts.find((p) => p.functionResponse) as { functionResponse: { response: { result: string } } } | undefined;
+        if (fr) { toolOut += fr.functionResponse.response.result; round++; }
+        const q = String(contents.filter((c) => c.role === 'user' && c.parts[0]?.text).pop()?.parts[0].text ?? '');
+        const call = (name: string, args: Record<string, unknown>) => ({ content: { role: 'model' as const, parts: [{ functionCall: { name, args } }] }, text: '', calls: [{ name, args }] });
+        const say = (t: string) => ({ content: { role: 'model' as const, parts: [{ text: t }] }, text: t, calls: [] });
+        if (q.includes('อนุมัติ')) return fr ? say('ส่งการ์ดยืนยันให้แล้วครับ กดยืนยันได้เลย') : call('propose_action', { kind: 'decide', ticket_no: itm?.ticket_no, decision: 'approve' });
+        if (round === 0) return call('search_tickets', { keywords: [], status: 'all', limit: 5 });
+        if (round === 1) return call('get_ticket', { ticket_no: any.ticket_no });
+        return say(`มีงานในระบบครับ ล่าสุดคือ ${any.ticket_no}`);
+      },
+    };
+    const dA = { ...d, store: st2, ai: agentAI };
+    r = await handleEvent(dA, msg(U('1'), 'มีงานอะไรบ้าง ล่าสุดเป็นยังไง'));
+    ok(toolOut.includes('พบ ') && toolOut.includes(any.ticket_no), 'เลขาเรียก search_tickets + get_ticket ได้ข้อมูลจริง');
+    ok(txt(r).includes(`ล่าสุดคือ ${any.ticket_no}`) && JSON.stringify(r).includes('quickReply'), 'เลขาตอบพร้อมปุ่มลัดเลขงาน');
+    ok(mem.length === 2, 'จำบทสนทนาแล้ว');
+    round = 0;
+    await handleEvent(dA, msg(U('1'), 'แล้วอันนั้นใครทำ'));
+    ok(sawHistory >= 3, 'รอบถัดไปส่งประวัติการคุยให้ Gemini');
+    if (itm) {
+      const before = (await repo.getTicket(itm.ticket_no))?.status;
+      r = await handleEvent(dA, msg(U('3'), `อนุมัติ ${itm.ticket_no} ให้หน่อย`));
+      ok((await repo.getTicket(itm.ticket_no))?.status === before && JSON.stringify(r).includes('a=ok'), 'เลขาไม่อนุมัติเอง — ส่งการ์ดยืนยัน');
+    }
+    r = await handleEvent(dA, msg(U('1'), 'เริ่มคุยใหม่'));
+    ok(mem.length === 0, 'เริ่มคุยใหม่ → ล้างความจำ');
+    const broke = { ...d, ai: { ...agentAI, async chat(): Promise<never> { throw new Error('400 tools unsupported'); }, async json() { return { action: 'my_work' }; } } };
+    r = await handleEvent(broke, msg(U('1'), 'มีงานอะไรค้าง'));
+    ok(txt(r).length > 0 && !txt(r).includes('ขัดข้อง'), 'เลขาล้ม → ใช้ทางสำรองเดิมได้');
   }
 
   // intent แปลกๆ ไม่พัง

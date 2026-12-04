@@ -64,6 +64,28 @@ export class SupabaseBotStore implements BotStore {
   }
 
   /** เจ้าหน้าที่ที่ผูก LINE แล้วทั้งหมด (active) */
+  /** ความจำโหมดเลขา (ตาราง bot_chat) — ถ้ายังไม่ได้รัน migration 012 จะคืนว่าง/ข้ามเงียบๆ */
+  async history(lineUserId: string) {
+    const since = new Date(Date.now() - 24 * 36e5).toISOString();
+    const r = await this.sb.from('bot_chat').select('role, content').eq('line_user_id', lineUserId).gte('created_at', since)
+      .order('created_at', { ascending: false }).limit(20);
+    if (r.error) return [];
+    return ((r.data ?? []) as { role: 'user' | 'model'; content: string }[]).reverse();
+  }
+
+  async remember(lineUserId: string, question: string, answer: string) {
+    const r = await this.sb.from('bot_chat').insert([
+      { line_user_id: lineUserId, role: 'user', content: question.slice(0, 1000) },
+      { line_user_id: lineUserId, role: 'model', content: answer.slice(0, 2000) },
+    ]);
+    if (r.error) return;
+    await this.sb.from('bot_chat').delete().lt('created_at', new Date(Date.now() - 7 * 864e5).toISOString());
+  }
+
+  async forget(lineUserId: string) {
+    await this.sb.from('bot_chat').delete().eq('line_user_id', lineUserId);
+  }
+
   async linkedStaff(): Promise<(StaffUser & { line_user_id: string })[]> {
     const links = must(await this.sb.from('staff_line').select('user_id, line_user_id'), 'โหลดรายชื่อ LINE') as { user_id: string; line_user_id: string }[];
     if (!links.length) return [];

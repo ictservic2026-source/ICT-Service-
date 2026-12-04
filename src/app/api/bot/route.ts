@@ -24,7 +24,7 @@ import { geminiFromEnv } from '@/lib/bot/gemini';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 /** Gemini 2 รอบ (แปลคำถาม + อธิบาย) + ดึงข้อมูล — เผื่อเวลาไว้ */
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 function authorized(req: Request): boolean {
   const want = process.env.BOT_API_SECRET ?? '';

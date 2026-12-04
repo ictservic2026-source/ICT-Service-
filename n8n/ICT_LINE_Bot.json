@@ -49,7 +49,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ action: 'event', event: $json.event }) }}",
         "options": {
-          "timeout": 15000
+          "timeout": 55000
         }
       },
       "id": "574036a7-0c5d-466a-984f-f6c631c2dfb1",

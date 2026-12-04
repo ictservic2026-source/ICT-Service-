@@ -11,8 +11,8 @@ import { fmtBaht, fmtDate, fmtEstimate } from '@/lib/utils/format';
 import * as W from '@/lib/workflow/machine';
 import type { Repository, Snapshot } from '@/lib/services/repository';
 import type { TicketActions } from '@/lib/services/ticketActions';
-import { card, clip, pb, row, text, type Btn, type LineMessage, type QuickItem } from './line';
-import type { BotAI } from './gemini';
+import { card, clip, pb, quick, row, text, type Btn, type LineMessage, type QuickItem } from './line';
+import type { AIContent, AIPart, BotAI } from './gemini';
 
 /* ─────────────────────────── types ─────────────────────────── */
 export interface StaffUser { id: string; display_name: string; role: Role; signature_url: string | null }
@@ -29,6 +29,10 @@ export interface BotStore {
   clearPending(lineUserId: string): Promise<void>;
   /** LINE userId ที่ผูกแล้ว แยกตามบทบาท (ใช้ส่งแจ้งงาน) */
   recipients(): Promise<Record<string, string[]>>;
+  /** ความจำบทสนทนาของโหมดเลขา (migration 012) — ไม่มีตารางก็ใช้งานได้ แค่จำไม่ได้ */
+  history?(lineUserId: string): Promise<{ role: 'user' | 'model'; content: string }[]>;
+  remember?(lineUserId: string, question: string, answer: string): Promise<void>;
+  forget?(lineUserId: string): Promise<void>;
 }
 
 export interface BotDeps {
@@ -48,6 +52,8 @@ export interface BotIntent {
   group?: FindGroup | null;
   /** find: คำค้น (แผนก / ผู้แจ้ง / รหัสทรัพย์สิน / ประเภทงาน / คำในอาการ) */
   query?: string | null;
+  /** คำค้นหลายแบบ (คำพ้อง ไทย/อังกฤษ) — ตรงคำใดคำหนึ่งก็นับ */
+  keywords?: string[] | null;
   /** stats: จัดอันดับตาม */
   dimension?: StatDim | null;
   /** เดือนที่ระบุ (YYYY-MM ค.ศ.) — ใช้กับ summary / find / stats */
@@ -127,6 +133,30 @@ function rangeStart(now: Date, r: keyof typeof RANGE_LABEL): string {
   if (r === 'week') d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
   return new Date(d.getTime() - 7 * 36e5).toISOString();
 }
+
+/** คำค้นทั้งหมดจาก query + keywords (ตัดคำสั้นเกิน/คำทั่วไป) */
+function searchTerms(it: Pick<BotIntent, 'query' | 'keywords'>): string[] {
+  const stop = new Set(['งาน', 'เคส', 'มี', 'ไหน', 'บ้าง', 'ที่', 'เคย', 'ทำ', 'อะไร', 'ของ', 'case']);
+  // มี keywords จาก AI → ใช้ keywords (แม่นกว่า) · ไม่มี → แตกคำจาก query
+  const raw = it.keywords?.length ? it.keywords : String(it.query ?? '').split(/[\s,/]+/);
+  return [...new Set(raw.map((x) => String(x ?? '').trim().toLowerCase()).filter((x) => x.length >= 2 && !stop.has(x)))];
+}
+/** ข้อความทั้งหมดของงานที่ใช้ค้น (ผู้แจ้ง + สิ่งที่ ICO บันทึก) */
+function haystack(t: Ticket, sv: TicketService | undefined): string {
+  return [t.ticket_no, t.department, t.requester_name, t.location, t.issue_detail, t.asset_id, t.job_category,
+    sv?.asset_id, sv?.job_category, sv?.staff_name, sv?.inspection_detail, sv?.action_detail, sv?.spare_parts_detail,
+    sv?.close_summary, sv?.recommendations, sv?.additional_notes, sv?.work_status_note].map((v) => String(v ?? '')).join(' ').toLowerCase();
+}
+/**
+ * ทำให้คำสะกดต่างกันเล็กน้อยเทียบกันได้: ตัดวรรณยุกต์/ไม้ไต่คู้/การันต์/สระอะ/ช่องว่าง/ขีด
+ * เช่น "อแด็ปเตอ" ≈ "อะแดปเตอร์" · "ปริ้นเตอร์" ≈ "ปรินเตอร์" · "Wi-Fi" ≈ "wifi"
+ */
+export const fold = (x: string) => x.toLowerCase().normalize('NFC').replace(/[\u0E31\u0E47-\u0E4E\u0E30\s\-_.]/g, '').replace(/ร$/, '');
+const matchAny = (h: string, terms: string[]) => {
+  if (!terms.length) return true;
+  const hf = fold(h);
+  return terms.some((w) => h.includes(w) || (fold(w).length >= 3 && hf.includes(fold(w))));
+};
 
 export type FindGroup = 'waiting' | 'itl' | 'itm' | 'mgr' | 'ico' | 'final' | 'open' | 'urgent' | 'done' | 'all';
 const FIND_LABEL: Record<FindGroup, string> = {
@@ -476,7 +506,7 @@ function confirmCard(no: string, p: BotIntent, ws: WorkStatusMaster[]): LineMess
 }
 
 /* ─────────────────────────── ค้นหา / แสดงรายการงาน ─────────────────────────── */
-function findMessage(c: Ctx, group: FindGroup, query: string | null | undefined, base: string, user: StaffUser, mr?: MonthRange | null): LineMessage {
+function findMessage(c: Ctx, group: FindGroup, query: string | null | undefined, base: string, user: StaffUser, mr?: MonthRange | null, keywords?: string[] | null): LineMessage {
   const s = (t: Ticket) => c.svc.get(t.ticket_no);
   const pending = (t: Ticket) => !!STATUS_META[t.status]?.pending;
   const test: Record<FindGroup, (t: Ticket) => boolean> = {
@@ -487,8 +517,8 @@ function findMessage(c: Ctx, group: FindGroup, query: string | null | undefined,
     done: (t) => t.status === 'DONE', all: () => true,
   };
   const q = (query ?? '').trim().toLowerCase();
-  const hit = (t: Ticket) => !q || [t.ticket_no, t.department, t.requester_name, t.location, t.issue_detail, t.asset_id, s(t)?.asset_id, s(t)?.job_category, s(t)?.staff_name]
-    .some((v) => String(v ?? '').toLowerCase().includes(q));
+  const terms = searchTerms({ query, keywords });
+  const hit = (t: Ticket) => matchAny(haystack(t, s(t)), terms);
   const inMonth = (t: Ticket) => !mr || (t.request_date >= mr.since && t.request_date < mr.until);
   const list = c.snap.tickets.filter((t) => test[group](t) && hit(t) && inMonth(t))
     .sort((a, b) => group === 'done' || group === 'all' ? b.request_date.localeCompare(a.request_date) : stageStart(a).localeCompare(stageStart(b)));
@@ -556,6 +586,7 @@ export const INTENT_SCHEMA = {
     range: { type: 'string', enum: ['today', 'week', 'month', 'year', 'all'], nullable: true },
     group: { type: 'string', enum: ['waiting', 'itl', 'itm', 'mgr', 'ico', 'final', 'open', 'urgent', 'done', 'all'], nullable: true },
     query: { type: 'string', nullable: true },
+    keywords: { type: 'array', items: { type: 'string' }, nullable: true },
     ticket_no: { type: 'string', nullable: true },
     decision: { type: 'string', enum: ['approve', 'back_ico', 'back_itl', 'cancel'], nullable: true },
     status_code: { type: 'string', nullable: true },
@@ -579,6 +610,11 @@ function aiPrompt(user: StaffUser, ws: WorkStatusMaster[], now: Date): string {
     '    group: waiting=รอของ/รอ PR/รอใบเสนอราคา/รอผู้ขาย, itl=รอ ITL, itm=รอ IT Manager/รออนุมัติ, mgr=รอหัวหน้างาน, ico=ICO กำลังทำ,',
     '           final=อนุมัติแล้วรอปิดงาน, open=งานค้างทั้งหมด, urgent=ด่วน/เลยกำหนด, done=ปิดแล้ว, all=ทุกงาน (ค้นประวัติ)',
     '    query: คำค้นสั้นๆ ถ้ามี เช่น ชื่อแผนก "QS", ชื่อคน, รหัส "CP-HR-012", คำว่า "ปริ้นเตอร์" (ไม่มีให้เป็น null)',
+    '    keywords: คำค้นหลายแบบที่น่าจะอยู่ในบันทึกงาน ทั้งไทย/อังกฤษ/คำย่อ/คำพ้อง (3-8 คำ สั้นๆ) เช่น',
+    '      "เปลี่ยน UPS" → ["UPS","แบต","แบตเตอรี่","battery","สำรองไฟ"] · "ปริ้นเตอร์" → ["ปริ้น","พิมพ์","printer","หมึก"] · "เน็ตช้า" → ["เน็ต","internet","wifi","lan","network"]',
+    '      ผู้ใช้มักพิมพ์ผิด/สะกดทับศัพท์ไม่ตรง ให้แก้เป็นคำที่ถูก + ใส่หลายรูปแบบการสะกด เช่น',
+    '      "อแด็ปเตอ" → ["อะแดปเตอร์","แดปเตอร์","adapter","adaptor","สายชาร์จ","charger"] · "คีบอด" → ["คีย์บอร์ด","keyboard"] · "เม้า" → ["เมาส์","mouse"]',
+    '    ถามหาเคสตามเรื่อง/อุปกรณ์ (เช่น "เคสเปลี่ยน UPS มีเคสไหน", "เคยเปลี่ยนแบตไหม") → find group all พร้อม keywords',
     '    ตัวอย่าง: "งานที่รอ PR เคสไหน" → find waiting · "แผนก QS มีงานค้างอะไร" → find open query "QS" · "CP-HR-012 เคยซ่อมไหม" → find all query "CP-HR-012"',
     '- ticket: ถามรายละเอียดหรือความคืบหน้าของงานใดงานหนึ่ง (ต้องมี ticket_no)',
     '- summary: ขอสรุปภาพรวม/ยอดค่าใช้จ่ายรวม (period = today | week | month ค่าเริ่มต้น today)',
@@ -694,8 +730,10 @@ async function run(d: BotDeps, user: StaffUser, it: BotIntent, lineUserId: strin
         return [statsMessage(c, dim, r, q, mr)];
       }
       // ระบุเดือนแต่ไม่ระบุกลุ่ม → ทุกงานของเดือนนั้น
-      const g = (it.group && it.group in FIND_LABEL ? it.group : mr ? 'all' : 'open') as FindGroup;
-      return [findMessage(c, g, q, d.baseUrl, user, mr)];
+      // มีคำค้นแต่ไม่ระบุกลุ่ม → ค้นทุกงาน (รวมที่ปิดแล้ว) · ระบุเดือนอย่างเดียว → ทุกงานของเดือนนั้น
+      const hasTerms = searchTerms({ query: q, keywords: it.keywords }).length > 0;
+      const g = (it.group && it.group in FIND_LABEL ? it.group : mr || hasTerms ? 'all' : 'open') as FindGroup;
+      return [findMessage(c, g, q, d.baseUrl, user, mr, it.keywords)];
     }
     default:
       return [text('ขออภัยครับ ไม่เข้าใจคำสั่ง ลองพิมพ์ "ช่วยเหลือ"')];
@@ -721,7 +759,10 @@ const EXPLAIN_SYSTEM = [
   'กติกา:',
   '- ใช้เฉพาะข้อมูลในส่วน "ข้อมูล" ที่ระบบดึงมาจากฐานข้อมูล ห้ามแต่งตัวเลข ชื่อ วันที่ หรือเลขงานที่ไม่มีในข้อมูล',
   '- ถ้าข้อมูลไม่พอตอบ ให้บอกตรงๆ ว่าข้อมูลไม่พอ และบอกว่าควรดูอะไรเพิ่ม',
-  '- ตอบภาษาไทย สุภาพ กระชับ ไม่เกิน 12 บรรทัด เริ่มด้วยคำตอบหลักก่อน แล้วค่อยรายละเอียด/ข้อสังเกต',
+  '- ตอบตรงประเด็นทันที ห้ามทักทาย ห้ามขึ้นต้นด้วย "เรียน…" หรือ "ทีม ICT ขอแจ้ง…" ห้ามลงท้ายด้วยคำแนะนำทั่วไปที่ไม่มีข้อมูลรองรับ',
+  '- ภาษาไทยกระชับแบบเพื่อนร่วมทีม ไม่เกิน 10 บรรทัด บรรทัดแรกคือคำตอบหลัก (เช่น "มี 3 เคส" / "ไม่พบเคส…")',
+  '- ถามหาเคส: ลิสต์ทีละเคส 1 บรรทัด = เลขงาน · อาการสั้นๆ → สิ่งที่ทำ · สถานะ/ค่าใช้จ่าย/วันที่ เรียงใหม่→เก่า',
+  '- พิจารณาความหมาย ไม่ใช่แค่คำตรงตัว (เช่น "เปลี่ยน UPS" รวมเคสแบต UPS เสื่อม / ส่งซ่อม UPS)',
   '- อ้างเลขงาน (ICT-YYMM-N) เมื่อพูดถึงเคส · ตัวเงินใช้ ฿ · วันที่แบบไทย',
   '- ห้ามใช้ markdown (ไม่มี **, #, ตาราง) เพราะแสดงใน LINE — ใช้ • ขึ้นต้นรายการได้',
   '- ถ้าเห็นประเด็นที่ควรระวัง (งานค้างนาน เลยกำหนด ค่าใช้จ่ายสูง เสียซ้ำเครื่องเดิม) ชี้ให้เห็นสั้นๆ',
@@ -731,15 +772,18 @@ const EXPLAIN_SYSTEM = [
 function datasetContext(c: Ctx, it: BotIntent): string {
   const s = (t: Ticket) => c.svc.get(t.ticket_no);
   const mr = monthRange(it.month);
-  const since = mr ? mr.since : rangeStart(c.now, (it.range && it.range in RANGE_LABEL ? it.range : 'year') as keyof typeof RANGE_LABEL);
+  const rangeKey = (it.range && it.range in RANGE_LABEL ? it.range : searchTerms(it).length ? 'all' : 'year') as keyof typeof RANGE_LABEL;
+  const since = mr ? mr.since : rangeStart(c.now, rangeKey);
   const until = mr ? mr.until : '9999';
   const q = (it.query ?? '').trim().toLowerCase();
+  const terms = searchTerms(it);
   const surveyOf = new Map(c.snap.surveys.map((x) => [x.ticket_no, x.score_total]));
-  const rows = c.snap.tickets
-    .filter((t) => t.request_date >= since && t.request_date < until)
-    .filter((t) => !q || [t.department, t.requester_name, t.issue_detail, t.asset_id, s(t)?.asset_id, s(t)?.job_category, s(t)?.action_detail, s(t)?.staff_name, t.location]
-      .some((v) => String(v ?? '').toLowerCase().includes(q)))
+  const inRange = c.snap.tickets.filter((t) => t.request_date >= since && t.request_date < until)
     .sort((a, b) => b.request_date.localeCompare(a.request_date));
+  let rows = inRange.filter((t) => matchAny(haystack(t, s(t)), terms));
+  // คำค้นไม่ตรงเลย → ส่งทั้งช่วงเวลาให้ AI พิจารณาจากความหมายเอง (เช่น "เปลี่ยน UPS" กับ "แบต UPS เสื่อม")
+  const noHit = terms.length > 0 && rows.length === 0;
+  if (noHit) rows = inRange;
   const shown = rows.slice(0, 250);
   const lines = shown.map((t) => {
     const sv = s(t); const w = wsOf(c, sv?.work_status);
@@ -755,7 +799,8 @@ function datasetContext(c: Ctx, it: BotIntent): string {
   });
   const th = new Date(c.now.getTime() + 7 * 36e5);
   return [
-    `วันนี้: ${th.toISOString().slice(0, 10)} · ช่วงข้อมูล: ${mr ? `เดือน${mr.label}` : RANGE_LABEL[(it.range && it.range in RANGE_LABEL ? it.range : 'year') as keyof typeof RANGE_LABEL]}${q ? ` · กรองคำ "${it.query}"` : ''}`,
+    noHit ? `หมายเหตุ: คำค้น (${terms.join(', ')}) ไม่ตรงตัวอักษรกับงานใด — ข้อมูลด้านล่างคือทุกงานในช่วงเวลา ให้คัดเฉพาะเคสที่เกี่ยวข้องตามความหมาย` : terms.length ? `กรองด้วยคำค้น: ${terms.join(', ')}` : '',
+    `วันนี้: ${th.toISOString().slice(0, 10)} · ช่วงข้อมูล: ${mr ? `เดือน${mr.label}` : RANGE_LABEL[rangeKey]}${q ? ` · กรองคำ "${it.query}"` : ''}`,
     `จำนวนงาน: ${rows.length}${rows.length > shown.length ? ` (แสดงล่าสุด ${shown.length})` : ''}`,
     'คอลัมน์: เลขงาน | วันที่แจ้ง | แผนก | ผู้แจ้ง | ประเภท | สถานะ | สถานะหน้างาน | ค่าใช้จ่าย | รหัสทรัพย์สิน | อาการ | การแก้ไข | …',
     ...lines,
@@ -796,7 +841,8 @@ async function answerWithAI(d: BotDeps, user: StaffUser, question: string, lineU
 
   const msgs = it.action === 'analyze' ? [] : await run(d, user, it, lineUserId);
   const no = normTicketNo(it.ticket_no);
-  const context = it.action === 'analyze' ? datasetContext(c, it)
+  const searching = it.action === 'find' && searchTerms(it).length > 0;
+  const context = it.action === 'analyze' || searching ? datasetContext(c, searching && !it.range ? { ...it, range: 'all' } : it)
     : it.action === 'ticket' && no ? ticketContext(c, no)
       : msgs.map(msgText).filter(Boolean).join('\n\n');
   let explain = '';
@@ -819,6 +865,273 @@ async function answerWithAI(d: BotDeps, user: StaffUser, question: string, lineU
     ].slice(0, 13) };
   }
   return [answer];
+}
+
+/* ═══════════════════════ โหมดเลขา (Gemini เรียกเครื่องมือค้นข้อมูลเองได้หลายรอบ) ═══════════════════════
+ * คำถามอิสระ → Gemini เลือกเครื่องมือ (ค้นงาน / เปิดดูเคส / สถิติ / สรุป / งานค้าง) → ระบบดึงข้อมูลจริงจาก Supabase
+ * → Gemini อ่านผล แล้วเรียกเครื่องมือต่อหรือสรุปคำตอบ (สูงสุด AGENT_ROUNDS รอบ)
+ * การเปลี่ยนข้อมูล (อนุมัติ/ตีกลับ/อัปเดตสถานะ) Gemini ทำเองไม่ได้ — ได้แค่ "เสนอ" แล้วระบบส่งการ์ดให้ผู้ใช้กดยืนยัน
+ * จำบทสนทนาล่าสุด (ตาราง bot_chat — migration 012) เพื่อถามต่อได้ เช่น "แล้วเคสแรกใครทำ"
+ */
+const AGENT_ROUNDS = 5;
+const GROUP_ENUM = Object.keys(FIND_LABEL);
+const DIM_ENUM = Object.keys(DIM_LABEL);
+const RANGE_ENUM = Object.keys(RANGE_LABEL);
+
+export const AGENT_TOOLS = [
+  {
+    name: 'search_tickets',
+    description: 'ค้นหางานแจ้งซ่อม ICT จากฐานข้อมูล (รวมงานที่ปิดแล้ว) คืนรายการแบบย่อ 1 บรรทัดต่องาน เรียงใหม่→เก่า · ใช้เมื่อถามหาเคส/รายการงาน/ประวัติอุปกรณ์/งานของคนหรือแผนก',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        keywords: { type: 'ARRAY', items: { type: 'STRING' }, description: 'คำค้นหลายแบบ (ไทย/อังกฤษ/คำพ้อง/แก้คำสะกดผิดแล้ว) ตรงคำใดคำหนึ่งก็นับ ค้นในอาการ การตรวจพบ การแก้ไข อะไหล่ สรุปปิดงาน หมายเหตุ รหัสทรัพย์สิน' },
+        status: { type: 'STRING', enum: GROUP_ENUM, description: 'กลุ่มสถานะ: all=ทุกงาน(ค่าเริ่มต้นเมื่อค้นประวัติ) open=ยังไม่ปิด waiting=รอของ/PR itl=รอITL itm=รอIT Manager mgr=รอหัวหน้างาน ico=ICOกำลังทำ final=อนุมัติแล้วรอปิด urgent=ด่วน/เลยกำหนด done=ปิดแล้ว' },
+        month: { type: 'STRING', description: 'เดือน YYYY-MM (ค.ศ.) ถ้าถามเดือนใดเดือนหนึ่ง' },
+        range: { type: 'STRING', enum: RANGE_ENUM, description: 'ช่วงเวลาที่แจ้ง (ค่าเริ่มต้น all)' },
+        department: { type: 'STRING', description: 'แผนกผู้แจ้ง (บางส่วนของชื่อก็ได้)' },
+        person: { type: 'STRING', description: 'ชื่อผู้แจ้งหรือเจ้าหน้าที่ผู้ทำ (บางส่วนของชื่อก็ได้)' },
+        limit: { type: 'INTEGER', description: 'จำนวนสูงสุด (ค่าเริ่มต้น 25 สูงสุด 60)' },
+      },
+    },
+  },
+  {
+    name: 'get_ticket',
+    description: 'เปิดดูงานทีละเคสแบบละเอียด: ผู้แจ้ง อาการ การตรวจพบ การแก้ไข อะไหล่ ค่าใช้จ่าย สถานะหน้างาน ความเห็น ITL/IT Manager ประวัติการทำงาน แชตในทีม และผลประเมิน',
+    parameters: { type: 'OBJECT', properties: { ticket_no: { type: 'STRING', description: 'เลขงาน เช่น ICT-2612-3 หรือ 2612-3' } }, required: ['ticket_no'] },
+  },
+  {
+    name: 'stats',
+    description: 'จัดอันดับ/นับจำนวนงานตามมิติ (แผนก ประเภทงาน ผู้แจ้ง รหัสทรัพย์สิน เจ้าหน้าที่ สถานที่) พร้อมจำนวนค้างและค่าใช้จ่ายรวม',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        dimension: { type: 'STRING', enum: DIM_ENUM },
+        month: { type: 'STRING', description: 'YYYY-MM ถ้าระบุเดือน' },
+        range: { type: 'STRING', enum: RANGE_ENUM, description: 'ค่าเริ่มต้น month' },
+        keywords: { type: 'ARRAY', items: { type: 'STRING' }, description: 'กรองเฉพาะงานที่มีคำเหล่านี้ (ถ้ามี)' },
+      },
+      required: ['dimension'],
+    },
+  },
+  {
+    name: 'summary',
+    description: 'ตัวเลขสรุปภาพรวม: งานเข้าใหม่ ปิดงาน ค่าใช้จ่ายรวม งานค้าง คะแนนประเมินเฉลี่ย',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        period: { type: 'STRING', enum: ['today', 'week', 'month'], description: 'ช่วงปัจจุบัน' },
+        month: { type: 'STRING', description: 'YYYY-MM ถ้าถามเดือนที่ผ่านมา' },
+      },
+    },
+  },
+  {
+    name: 'my_work',
+    description: 'งานที่รอผู้ถามดำเนินการตามบทบาท (ด่วน → ถูกตีกลับ → รอเรา) และจำนวนงานที่รอคนอื่น',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+  {
+    name: 'show_ticket_card',
+    description: 'แนบการ์ดงานให้ผู้ใช้กด (มีปุ่มเปิดเว็บ และปุ่มอนุมัติ/ตีกลับถ้าผู้ถามมีสิทธิ์) ใช้เมื่อผู้ใช้อยากดูการ์ด หรือคำตอบเน้นเคสเดียวที่ผู้ถามต้องดำเนินการ',
+    parameters: { type: 'OBJECT', properties: { ticket_no: { type: 'STRING' } }, required: ['ticket_no'] },
+  },
+  {
+    name: 'propose_action',
+    description: 'เสนอการเปลี่ยนข้อมูล (อนุมัติ/ตีกลับ/ยกเลิก/อัปเดตสถานะหน้างาน) — ระบบจะส่งการ์ดให้ผู้ใช้กดยืนยันเอง ห้ามบอกว่าทำสำเร็จแล้ว',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        kind: { type: 'STRING', enum: ['decide', 'set_status'] },
+        ticket_no: { type: 'STRING' },
+        decision: { type: 'STRING', enum: ['approve', 'back_ico', 'back_itl', 'cancel'] },
+        status_code: { type: 'STRING', description: 'รหัสสถานะหน้างาน (ดูรายการในคำแนะนำ)' },
+        note: { type: 'STRING', description: 'เหตุผล/ความเห็น/หมายเหตุ ถ้าผู้ใช้ให้มา' },
+      },
+      required: ['kind', 'ticket_no'],
+    },
+  },
+];
+
+function agentSystem(user: StaffUser, c: Ctx): string {
+  const th = new Date(c.now.getTime() + 7 * 36e5);
+  const open = c.snap.tickets.filter((t) => STATUS_META[t.status]?.pending).length;
+  const first = c.snap.tickets.reduce((m, t) => (t.request_date < m ? t.request_date : m), '9999');
+  return [
+    'คุณคือ "เลขา ICT" ผู้ช่วยประจำทีม ICT (แผนกไอที) บริษัท NISSEI — เหมือนบรรณารักษ์ที่รู้ทุกเคสในระบบแจ้งซ่อม',
+    `ผู้คุยด้วยตอนนี้: ${user.display_name} บทบาท ${ROLE_LABEL[user.role]} (${user.role})`,
+    `วันนี้: ${th.getUTCDate()} ${TH_MONTHS[th.getUTCMonth()]} ${th.getUTCFullYear() + 543} (ค.ศ. ${th.toISOString().slice(0, 10)}) · ในระบบมีงาน ${c.snap.tickets.length} งาน (ค้าง ${open}) ตั้งแต่ ${first.slice(0, 10)}`,
+    '',
+    'วิธีทำงาน:',
+    '- ทุกคำถามเกี่ยวกับงาน/ตัวเลข/คน/อุปกรณ์ ต้องเรียกเครื่องมือดึงข้อมูลก่อนตอบเสมอ ห้ามตอบจากความจำหรือเดา',
+    '- ค้นไม่เจอให้ลองใหม่ด้วยคำค้นอื่น (คำพ้อง/อังกฤษ/สะกดอื่น) หรือขยายช่วงเวลาเป็น all ก่อนสรุปว่า "ไม่พบ"',
+    '- ถ้าคำถามต้องการรายละเอียดเคส (ใครทำ แก้อย่างไร ใช้เงินเท่าไร ใช้เวลากี่วัน) ให้ get_ticket เคสที่เกี่ยวข้อง (ไม่เกิน 5 เคส)',
+    '- ถามต่อจากบทสนทนาก่อนหน้า (เช่น "เคสแรก", "อันนั้น", "ใครทำ") ให้ดูจากประวัติการคุยด้านล่าง',
+    '- สั่งอนุมัติ/ตีกลับ/ยกเลิก/อัปเดตสถานะ → ใช้ propose_action เท่านั้น (ระบบส่งการ์ดยืนยัน) แล้วบอกผู้ใช้ให้กดยืนยันในการ์ด',
+    '- คำทักทาย/ขอบคุณ ตอบสั้นๆ ได้เลยไม่ต้องเรียกเครื่องมือ',
+    '',
+    'สไตล์คำตอบ (แสดงใน LINE):',
+    '- ตอบตรงประเด็นแบบเลขาที่รู้งาน ภาษาไทยกระชับ เป็นกันเอง ห้ามทักทายยาว ห้ามขึ้นต้น "เรียน…"',
+    '- บรรทัดแรก = คำตอบหลัก (เช่น "มี 2 เคสครับ" / "ICT-2612-3 ตอนนี้รอ IT Manager อนุมัติ 2 วันแล้ว")',
+    '- รายการเคส: 1 บรรทัดต่อเคส ขึ้นต้นด้วย • เลขงาน · อาการสั้น → สิ่งที่ทำ · สถานะ/ค่าใช้จ่าย/วันที่',
+    '- ไม่เกิน ~15 บรรทัด ห้ามใช้ markdown (**, #, ตาราง) · เงินใช้ ฿ · วันที่แบบไทยสั้น (5 ธ.ค. 69)',
+    '- ห้ามแต่งตัวเลข ชื่อ วันที่ เลขงาน ที่ไม่ได้มาจากผลของเครื่องมือ · ข้อมูลไม่พอให้บอกตรงๆ',
+    '- ถ้าเห็นประเด็นที่ผู้ถามควรรู้ (เลยกำหนด ค้างนาน เสียซ้ำเครื่องเดิม ค่าใช้จ่ายสูงผิดปกติ) เติมท้าย 1 บรรทัด ขึ้นต้นด้วย "💡"',
+    '',
+    'รหัสสถานะหน้างานที่ใช้กับ propose_action set_status:',
+    ...c.ws.filter((w) => w.is_active !== false).map((w) => `- ${w.code} = ${w.name_th}`),
+  ].join('\n');
+}
+
+/** ผลของเครื่องมือแต่ละตัว (ข้อความย่อสำหรับให้ Gemini อ่าน) */
+async function runTool(
+  d: BotDeps, user: StaffUser, c: Ctx, lineUserId: string, name: string, a: Record<string, unknown>,
+  attach: LineMessage[], seen: Set<string>,
+): Promise<string> {
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  const arr = (v: unknown) => (Array.isArray(v) ? v.map(String).filter(Boolean) : null);
+  switch (name) {
+    case 'search_tickets': {
+      const s = (t: Ticket) => c.svc.get(t.ticket_no);
+      const g = (str(a.status) && (a.status as string) in FIND_LABEL ? a.status : 'all') as FindGroup;
+      const mr = monthRange(str(a.month));
+      const since = mr ? mr.since : rangeStart(c.now, (str(a.range) && (a.range as string) in RANGE_LABEL ? a.range : 'all') as keyof typeof RANGE_LABEL);
+      const until = mr ? mr.until : '9999';
+      const terms = searchTerms({ keywords: arr(a.keywords) });
+      const dept = str(a.department)?.toLowerCase(); const person = str(a.person)?.toLowerCase();
+      const pending = (t: Ticket) => !!STATUS_META[t.status]?.pending;
+      const groupTest: Record<FindGroup, (t: Ticket) => boolean> = {
+        waiting: (t) => ['ICO_WORK', 'ICO_FINAL'].includes(t.status) && isWaiting(c, s(t)?.work_status),
+        itl: (t) => t.status === 'ITL_WAIT', itm: (t) => t.status === 'ITM_WAIT',
+        mgr: (t) => t.status === 'OPEN' || t.status === 'MGR_WAIT', ico: (t) => t.status === 'ICO_WORK',
+        final: (t) => t.status === 'ICO_FINAL', open: pending, urgent: (t) => pending(t) && isUrgent(t, s(t), c.now),
+        done: (t) => t.status === 'DONE', all: () => true,
+      };
+      const list = c.snap.tickets
+        .filter((t) => t.request_date >= since && t.request_date < until && groupTest[g](t))
+        .filter((t) => !dept || t.department.toLowerCase().includes(dept))
+        .filter((t) => !person || [t.requester_name, s(t)?.staff_name].some((v) => fold(String(v ?? '')).includes(fold(person))))
+        .filter((t) => matchAny(haystack(t, s(t)), terms))
+        .sort((x, y) => y.request_date.localeCompare(x.request_date));
+      const lim = Math.min(Math.max(Number(a.limit) || 25, 1), 60);
+      const surveyOf = new Map(c.snap.surveys.map((x) => [x.ticket_no, x.score_total]));
+      const rows = list.slice(0, lim).map((t) => {
+        const sv = s(t); const w = wsOf(c, sv?.work_status);
+        seen.add(t.ticket_no);
+        return [t.ticket_no, t.request_date.slice(0, 10), `${t.requester_name}(${t.department})`, sv?.job_category || t.job_category || '-',
+          STATUS_META[t.status]?.short ?? t.status, w ? w.name_th : '', sv?.repair_cost ? `฿${sv.repair_cost}` : '',
+          sv?.asset_id || t.asset_id || '', `อาการ:${clip(t.issue_detail, 70)}`, sv?.action_detail || sv?.close_summary ? `แก้:${clip(sv?.action_detail || sv?.close_summary, 70)}` : '',
+          sv?.staff_name ? `ผู้ทำ:${sv.staff_name}` : '', sv?.finish_date ? `เสร็จ:${sv.finish_date}` : '',
+          surveyOf.get(t.ticket_no) != null ? `ประเมิน:${surveyOf.get(t.ticket_no)}` : '',
+          pending(t) ? `ค้าง:${waitLabel(stageStart(t), c.now)}` : ''].filter(Boolean).join(' | ');
+      });
+      return `พบ ${list.length} งาน${list.length > lim ? ` (แสดง ${lim})` : ''}${terms.length ? ` · คำค้น: ${terms.join(', ')}` : ''}\n${rows.join('\n') || '(ไม่มี)'}`;
+    }
+    case 'get_ticket': {
+      const no = normTicketNo(str(a.ticket_no));
+      if (!no) return 'เลขงานไม่ถูกต้อง';
+      seen.add(no);
+      const base = ticketContext(c, no);
+      const sv = c.snap.surveys.find((x) => x.ticket_no === no);
+      const chat = c.snap.logs.filter((l) => l.ticket_no === no && (l.status === 'COMMENT' || l.status === 'INTERNAL_NOTE')).slice(-8)
+        .map((l) => `${l.created_at.slice(0, 16).replace('T', ' ')} ${l.action_by ?? ''}: ${clip(l.comment, 160)}`);
+      return [base, chat.length ? `แชตในทีม:\n${chat.join('\n')}` : '', sv ? `ผลประเมิน: ${sv.score_total}/100${sv.comment ? ` · ความเห็นผู้แจ้ง: ${clip(sv.comment, 160)}` : ''}` : ''].filter(Boolean).join('\n');
+    }
+    case 'stats': {
+      const dim = (str(a.dimension) && (a.dimension as string) in DIM_LABEL ? a.dimension : 'department') as StatDim;
+      const r = (str(a.range) && (a.range as string) in RANGE_LABEL ? a.range : 'month') as keyof typeof RANGE_LABEL;
+      return msgText(statsMessage(c, dim, r, (arr(a.keywords) ?? []).join(' ') || null, monthRange(str(a.month))));
+    }
+    case 'summary': {
+      const mr = monthRange(str(a.month));
+      const p = (['today', 'week', 'month'].includes(String(a.period)) ? a.period : 'month') as 'today' | 'week' | 'month';
+      return msgText(mr ? summaryMonthMessage(c, mr) : summaryMessage(user, c, p));
+    }
+    case 'my_work': {
+      const r = myWorkText(user, c, d.baseUrl);
+      r.nos.forEach((n) => seen.add(n));
+      return r.text;
+    }
+    case 'show_ticket_card': {
+      const no = normTicketNo(str(a.ticket_no));
+      const t = no ? c.snap.tickets.find((x) => x.ticket_no === no) : undefined;
+      if (!t) return 'ไม่พบงานนี้';
+      if (attach.length < 3) attach.push(ticketCard(user, t, c.svc.get(t.ticket_no), c, d.baseUrl));
+      return `แนบการ์ด ${t.ticket_no} ให้ผู้ใช้แล้ว`;
+    }
+    case 'propose_action': {
+      const no = normTicketNo(str(a.ticket_no));
+      if (!no || !c.snap.tickets.some((t) => t.ticket_no === no)) return 'ไม่พบงานนี้ — ยังไม่ได้ส่งการ์ด';
+      const kind = a.kind === 'set_status' ? 'set_status' : 'decide';
+      const note = str(a.note);
+      if (kind === 'decide') {
+        const dec = String(a.decision) as NonNullable<BotIntent['decision']>;
+        if (!(dec in DECISION_TH)) return 'ไม่ได้ระบุว่าจะอนุมัติหรือตีกลับ — ถามผู้ใช้ก่อน';
+        const blocked = await decisionBlocker(d, user, no, dec);
+        if (blocked) return `ทำไม่ได้: ${blocked}`;
+        const payload: Pending['payload'] = { action: 'decide', ticket_no: no, decision: dec, note };
+        if (dec !== 'approve' && !note) {
+          await d.store.setPending(lineUserId, { kind: 'reason', payload });
+          attach.push(askReason(no, dec));
+          return 'ส่งข้อความถามเหตุผลให้ผู้ใช้แล้ว (ผู้ใช้ต้องพิมพ์เหตุผลก่อนระบบจะทำรายการ)';
+        }
+        await d.store.setPending(lineUserId, { kind: 'confirm', payload });
+        attach.push(confirmCard(no, payload, c.ws));
+        return 'ส่งการ์ดยืนยันให้ผู้ใช้แล้ว — ยังไม่ได้ทำรายการจนกว่าผู้ใช้จะกดยืนยัน';
+      }
+      const code = str(a.status_code);
+      if (!code || !c.ws.some((w) => w.code === code)) { attach.push(statusMenu(no, c.ws)); return 'ส่งเมนูให้ผู้ใช้เลือกสถานะหน้างานแล้ว'; }
+      const payload: Pending['payload'] = { action: 'set_status', ticket_no: no, status_code: code, note };
+      await d.store.setPending(lineUserId, { kind: 'confirm', payload });
+      attach.push(confirmCard(no, payload, c.ws));
+      return 'ส่งการ์ดยืนยันให้ผู้ใช้แล้ว — ยังไม่ได้ทำรายการจนกว่าผู้ใช้จะกดยืนยัน';
+    }
+    default:
+      return `ไม่รู้จักเครื่องมือ ${name}`;
+  }
+}
+
+/** โหมดเลขา: คืนข้อความตอบ (null = ใช้ไม่ได้ เช่น โมเดลไม่รองรับการเรียกเครื่องมือ → ให้ใช้ทางสำรอง) */
+async function answerAsSecretary(d: BotDeps, user: StaffUser, question: string, lineUserId: string): Promise<LineMessage[] | null> {
+  const ai = d.ai;
+  if (!ai?.chat) return null;
+  const c = await loadCtx(d);
+  const history = (await d.store.history?.(lineUserId).catch(() => [])) ?? [];
+  const contents: AIContent[] = [
+    ...history.map((h) => ({ role: h.role, parts: [{ text: h.content }] })),
+    { role: 'user', parts: [{ text: question }] },
+  ];
+  const attach: LineMessage[] = [];
+  const seen = new Set<string>();
+  let answer = '';
+  const started = Date.now();
+  for (let round = 0; round < AGENT_ROUNDS; round++) {
+    // รอบสุดท้าย หรือใช้เวลาเกิน 30 วินาทีแล้ว → บังคับให้สรุปคำตอบจากข้อมูลที่มี (LINE/Vercel มีเวลาจำกัด)
+    const last = round === AGENT_ROUNDS - 1 || Date.now() - started > 30000;
+    const res = await ai.chat(agentSystem(user, c), contents, last ? [] : AGENT_TOOLS);
+    contents.push(res.content);
+    if (!res.calls.length) { answer = res.text; break; }
+    const parts: AIPart[] = [];
+    for (const call of res.calls.slice(0, 6)) {
+      let out: string;
+      try { out = await runTool(d, user, c, lineUserId, call.name, call.args ?? {}, attach, seen); }
+      catch (e) { out = `เกิดข้อผิดพลาด: ${e instanceof Error ? e.message : String(e)}`; }
+      parts.push({ functionResponse: { name: call.name, response: { result: out.slice(0, 12000) } } });
+    }
+    contents.push({ role: 'user', parts });
+  }
+  if (!answer) answer = attach.length ? 'ดูรายละเอียดด้านล่างได้เลยครับ' : 'ขออภัยครับ ตอนนี้ยังสรุปคำตอบไม่ได้ ลองถามให้เจาะจงขึ้นอีกนิด';
+  await d.store.remember?.(lineUserId, question, answer).catch(() => undefined);
+
+  // ปุ่มลัด: เลขงานที่พูดถึงในคำตอบ → กดเปิดการ์ดได้
+  const mentioned = [...new Set((answer.match(/ICT-\d{4}-\d{1,5}/g) ?? []))].slice(0, 9);
+  const q: QuickItem[] = mentioned.map((no) => ({ label: no, data: pb({ a: 't', no }), display: no }));
+  q.push({ label: 'งานของฉัน', text: 'งานของฉัน' });
+  if (history.length) q.push({ label: 'เริ่มคุยใหม่', text: 'เริ่มคุยใหม่' });
+  // LINE แสดงปุ่มลัดของ "ข้อความสุดท้าย" เท่านั้น → ใส่ไว้ที่ข้อความสุดท้ายถ้ายังไม่มี
+  const msgs: LineMessage[] = [text(`🤖 ${answer}`), ...attach].slice(0, 5);
+  const lastMsg = msgs[msgs.length - 1];
+  if (!('quickReply' in lastMsg)) lastMsg.quickReply = quick(q);
+  return msgs;
 }
 
 /** event เดียวจาก LINE webhook → คำตอบ (หรือขอให้ n8n ส่งไป Gemini) */
@@ -896,6 +1209,10 @@ export async function handleEvent(d: BotDeps, ev: LineEvent): Promise<BotReply> 
 
     // ── ข้อความ ──
     if (/^(ยกเลิก|cancel)$/i.test(msg)) { await d.store.clearPending(lineUserId); return out([text('ยกเลิกแล้วครับ')]); }
+    if (/^(เริ่มคุยใหม่|ล้างความจำ|reset)$/i.test(msg)) {
+      await d.store.forget?.(lineUserId).catch(() => undefined);
+      return out([text('เริ่มคุยเรื่องใหม่ได้เลยครับ (ลืมบทสนทนาก่อนหน้าแล้ว)', [{ label: 'งานของฉัน', text: 'งานของฉัน' }])]);
+    }
     if (/^ยกเลิก(การ)?เชื่อม ?line$/i.test(msg)) {
       await d.store.unlink(lineUserId);
       return out([text('ยกเลิกการเชื่อมบัญชีแล้ว จะไม่ได้รับแจ้งงานในแชตนี้อีก (เชื่อมใหม่ได้จากปุ่ม "เชื่อม LINE" ในเว็บ)')]);
@@ -914,7 +1231,14 @@ export async function handleEvent(d: BotDeps, ev: LineEvent): Promise<BotReply> 
     if (/^(ict)?[\s-]*\d{4}\s*-\s*\d{1,5}$/i.test(msg)) return out(await run(d, user, { action: 'ticket', ticket_no: msg }, lineUserId));
 
     // อย่างอื่น → Gemini: มีคีย์ฝั่งเซิร์ฟเวอร์ = แปล + อ่านข้อมูลแล้วอธิบาย · ไม่มี = ส่งให้ n8n แปลคำสั่ง
-    if (d.ai) return out(await answerWithAI(d, user, msg.slice(0, 1000), lineUserId));
+    if (d.ai) {
+      // โหมดเลขา (ค้นเองหลายรอบ + จำบทสนทนา) → ถ้าใช้ไม่ได้ ใช้แบบ 2 ขั้นเดิม
+      try {
+        const r = await answerAsSecretary(d, user, msg.slice(0, 1000), lineUserId);
+        if (r) return out(r);
+      } catch (e) { console.error('[bot] โหมดเลขาล้มเหลว ใช้ทางสำรอง', e); }
+      return out(await answerWithAI(d, user, msg.slice(0, 1000), lineUserId));
+    }
     const c = await loadCtx(d);
     return { reply_token, messages: [], line_user_id: lineUserId, needs_ai: true, ai: { system: aiPrompt(user, c.ws, c.now), text: msg.slice(0, 1000), schema: INTENT_SCHEMA } };
   } catch (e) {
