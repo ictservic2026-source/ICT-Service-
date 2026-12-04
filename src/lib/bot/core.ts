@@ -407,6 +407,20 @@ function summaryMonthMessage(c: Ctx, mr: MonthRange): LineMessage {
 }
 
 /* ─────────────────────────── การกระทำ (ผ่านกฎเดียวกับหน้าเว็บ) ─────────────────────────── */
+/** ตรวจสิทธิ์ก่อนถามเหตุผล/ความเห็น — ไม่ให้พิมพ์ฟรีแล้วค่อยบอกว่าทำไม่ได้ (คืนข้อความ error หรือ null = ทำได้) */
+async function decisionBlocker(d: BotDeps, user: StaffUser, no: string, decision: NonNullable<BotIntent['decision']>): Promise<string | null> {
+  const t = await d.repo.getTicket(no);
+  if (!t) return `ไม่พบงาน ${no}`;
+  const can = (r: Role) => user.role === r || user.role === 'ADMIN';
+  if (t.status === 'ITL_WAIT') {
+    if (!can('ITL')) return `งาน ${no} รอ ITL ตรวจ — บัญชีของคุณ (${ROLE_LABEL[user.role]}) ทำรายการนี้ไม่ได้`;
+    if (decision !== 'approve' && decision !== 'back_ico') return 'ขั้นนี้ ITL ทำได้แค่ อนุมัติ หรือ ตีกลับให้ ICO';
+    return null;
+  }
+  if (t.status === 'ITM_WAIT') return can('ITM') ? null : `งาน ${no} รอ IT Manager อนุมัติ — บัญชีของคุณ (${ROLE_LABEL[user.role]}) ทำรายการนี้ไม่ได้`;
+  return `งาน ${no} ตอนนี้ "${STATUS_META[t.status]?.label ?? t.status}" — ไม่ได้รออนุมัติ (อาจมีคนดำเนินการไปแล้ว)`;
+}
+
 async function decide(d: BotDeps, user: StaffUser, no: string, decision: NonNullable<BotIntent['decision']>, comment?: string): Promise<string> {
   const t = await d.repo.getTicket(no);
   if (!t) throw new W.WorkflowError(`ไม่พบงาน ${no}`);
@@ -867,6 +881,8 @@ export async function handleEvent(d: BotDeps, ev: LineEvent): Promise<BotReply> 
       if (a === 'dec') {
         const dec = p.get('d') as BotIntent['decision'];
         if (!dec || !(dec in DECISION_TH)) return out([text('ข้อมูลปุ่มไม่ถูกต้อง')]);
+        const blocked = await decisionBlocker(d, user, no, dec);
+        if (blocked) return out([text(`⚠️ ${blocked}`, [{ label: 'งานของฉัน', text: 'งานของฉัน' }])]);
         if (dec === 'approve' && p.get('cm') !== '1') {
           await d.store.clearPending(lineUserId);
           const r = await decide(d, user, no, 'approve');

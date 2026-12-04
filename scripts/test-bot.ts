@@ -153,6 +153,15 @@ async function main() {
     ok(txt(r).includes('รอ IT Manager อนุมัติ') && !txt(r).includes('🤖'), 'AI อธิบายล่ม → ยังตอบรายการได้');
   }
 
+  // ไม่มีสิทธิ์ → บอกทันที ไม่ถามเหตุผล
+  {
+    const j3 = (await repo.snapshot()).tickets.find((t) => t.status === 'ITL_WAIT');
+    if (j3) {
+      r = await handleEvent(d, post(U('1'), `a=dec&no=${j3.ticket_no}&d=back_ico`));
+      ok(txt(r).includes('ทำรายการนี้ไม่ได้') && !txt(r).includes('พิมพ์เหตุผล'), 'ICO กดตีกลับงาน ITL → แจ้งไม่มีสิทธิ์ทันที');
+    }
+  }
+
   // อนุมัติพร้อมความเห็น
   {
     const j2 = (await repo.snapshot()).tickets.find((t) => t.status === 'ITL_WAIT');
