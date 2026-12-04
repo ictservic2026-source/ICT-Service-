@@ -786,9 +786,19 @@ async function answerWithAI(d: BotDeps, user: StaffUser, question: string, lineU
     ].join('\n'));
   } catch (e) { console.error('[bot] Gemini อธิบายไม่สำเร็จ', e); }
   if (!explain) return msgs.length ? msgs : [text('ขออภัยครับ ตอนนี้วิเคราะห์ข้อมูลไม่ได้ ลองใหม่อีกครั้ง')];
-  const q: QuickItem[] = [{ label: 'งานของฉัน', text: 'งานของฉัน' }];
-  // คำอธิบายก่อน ตามด้วยรายการ/การ์ดเดิม (มีปุ่มกดดูเคส) — LINE ตอบได้ไม่เกิน 5 ข้อความ
-  return [text(`🤖 ${explain}`, msgs.length ? undefined : q), ...msgs].slice(0, 5);
+  // ตอบข้อความเดียว: ใช้คำอธิบายของ AI แทนรายการเดิม (เนื้อหาซ้ำกัน) แต่เก็บปุ่มลัดของรายการไว้ (กดดูเคสได้)
+  // การ์ดเคสที่มีปุ่มอนุมัติ/ตีกลับ ยังส่งตามไป เพราะกดทำรายการได้ — การ์ดดูอย่างเดียวเปลี่ยนเป็นปุ่ม "ดูการ์ดงาน"
+  const first = msgs[0] as (LineMessage & { quickReply?: unknown }) | undefined;
+  const quickReply = first?.quickReply ?? { items: [{ type: 'action', action: { type: 'message', label: 'งานของฉัน', text: 'งานของฉัน' } }] };
+  const answer: LineMessage = { type: 'text', text: `🤖 ${explain}`.slice(0, 4900), quickReply };
+  if (it.action === 'ticket' && first && first.type === 'flex') {
+    if (JSON.stringify(first).includes('a=dec')) return [answer, first];
+    if (no) answer.quickReply = { items: [
+      { type: 'action', action: { type: 'postback', label: 'ดูการ์ดงาน', data: pb({ a: 't', no }), displayText: no } },
+      ...((first.quickReply as { items?: unknown[] } | undefined)?.items ?? []),
+    ].slice(0, 13) };
+  }
+  return [answer];
 }
 
 /** event เดียวจาก LINE webhook → คำตอบ (หรือขอให้ n8n ส่งไป Gemini) */

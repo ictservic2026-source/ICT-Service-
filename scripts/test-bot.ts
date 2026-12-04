@@ -145,9 +145,9 @@ async function main() {
     r = await handleEvent(dAI, msg(U('1'), 'ทำไมเดือนนี้งานเยอะ'));
     ok(txt(r).startsWith('🤖 สรุปจากข้อมูลจริง') && seen.includes('จำนวนงาน:') && /ICT-\d{4}-\d+ \| /.test(seen), 'analyze ส่งข้อมูลงานจริงให้ AI อธิบาย');
     r = await handleEvent(dAI, msg(U('1'), 'เล่าเคส 2611-21 หน่อย'));
-    ok(seen.includes('เลขงาน ICT-2611-21') && seen.includes('อาการ:') && r.messages.length === 2, 'ticket: AI อธิบาย + การ์ดเคส');
+    ok(seen.includes('เลขงาน ICT-2611-21') && seen.includes('อาการ:') && r.messages.length === 1 && JSON.stringify(r.messages).includes('ดูการ์ดงาน'), 'ticket (ไม่มีปุ่มอนุมัติ): ข้อความเดียว + ปุ่มดูการ์ด');
     r = await handleEvent(dAI, msg(U('1'), 'รออนุมัติมีอะไรบ้าง'));
-    ok(seen.includes('รอ IT Manager อนุมัติ') && r.messages.length === 2, 'find: AI อธิบาย + รายการเดิม');
+    ok(seen.includes('รอ IT Manager อนุมัติ') && r.messages.length === 1 && JSON.stringify(r.messages).includes('a=t'), 'find: ข้อความเดียว + ปุ่มเลขงาน');
     const broken = { ...d, ai: { async json() { return { action: 'find', group: 'itm' }; }, async write(): Promise<string> { throw new Error('down'); } } };
     r = await handleEvent(broken, msg(U('1'), 'รออนุมัติมีอะไรบ้าง'));
     ok(txt(r).includes('รอ IT Manager อนุมัติ') && !txt(r).includes('🤖'), 'AI อธิบายล่ม → ยังตอบรายการได้');
