@@ -129,7 +129,7 @@ async function main() {
   r = await handleIntent(d, U('1'), 'r', { action: 'find', month: '2026-11' });
   ok(txt(r).includes('งานที่แจ้ง · เดือนพฤศจิกายน 2569'), 'find month → ทุกงานของเดือน');
   r = await handleIntent(d, U('1'), 'r', { action: 'summary', month: '2569-11' });
-  ok(txt(r).includes('สรุปเดือนพฤศจิกายน 2569') && txt(r).includes('งานเข้าใหม่'), 'summary เดือนที่ระบุ (ปี พ.ศ.)');
+  ok(txt(r).includes('สรุปเดือนพฤศจิกายน 2569') && txt(r).includes('งานที่แจ้งเข้าในเดือนนี้'), 'summary เดือนที่ระบุ (ปี พ.ศ.)');
   console.log('--- summary พ.ย. ---\n' + txt(r));
   r = await handleIntent(d, U('1'), 'r', { action: 'stats', dimension: 'category', month: '2026-11' });
   ok(txt(r).includes('ประเภทงาน · เดือนพฤศจิกายน'), 'stats ตามเดือน');
@@ -232,6 +232,23 @@ async function main() {
     const broke = { ...d, ai: { ...agentAI, async chat(): Promise<never> { throw new Error('400 tools unsupported'); }, async json() { return { action: 'my_work' }; } } };
     r = await handleEvent(broke, msg(U('1'), 'มีงานอะไรค้าง'));
     ok(txt(r).length > 0 && !txt(r).includes('ขัดข้อง'), 'เลขาล้ม → ใช้ทางสำรองเดิมได้');
+  }
+
+  // ตัวเลขสรุปต้องบวกกันลงตัว และตรงกับการนับแบบ Dashboard (ปิดงานตาม closed_at)
+  {
+    const sn = await repo.snapshot();
+    for (const ym of ['2026-10', '2026-11', '2026-12']) {
+      r = await handleIntent(d, U('1'), 'r', { action: 'summary', month: ym });
+      const t = txt(r);
+      const num = (re: RegExp) => Number((t.match(re) ?? [])[1] ?? 0);
+      const created = num(/งานที่แจ้งเข้าในเดือนนี้ (\d+)/), done = num(/ปิดแล้ว (\d+)/), open = num(/ยังค้าง (\d+)/), vo = num(/ยกเลิก (\d+)/), oth = num(/สถานะอื่น (\d+)/);
+      ok(created === done + open + vo + oth, `สรุป ${ym}: แจ้งเข้า ${created} = ปิด ${done} + ค้าง ${open} + ยกเลิก ${vo} + อื่น ${oth}`);
+      const [y, m] = ym.split('-').map(Number);
+      const key = (iso: string | null) => { if (!iso) return ''; const x = new Date(Date.parse(iso) + 7 * 36e5); return `${x.getUTCFullYear()}-${String(x.getUTCMonth() + 1).padStart(2, '0')}`; };
+      const exp = sn.tickets.filter((x) => x.status === 'DONE' && key(x.closed_at) === `${y}-${String(m).padStart(2, '0')}`).length;
+      ok(num(/งานที่ปิดในเดือนนี้ทั้งหมด (\d+)/) === exp, `สรุป ${ym}: ปิดในเดือน = ${exp} ตรงกับ Dashboard (closed_at)`);
+    }
+    { const rr = await handleIntent(d, U('1'), 'r', { action: 'summary', month: '2026-11' }); console.log('--- สรุปเดือน ---\n' + txt(rr)); const n = (txt(rr).match(/ยังค้าง (\d+)/) ?? [])[1]; const sum = [...txt(rr).matchAll(/^   – .*? (\d+)(?: \(|$)/gm)].reduce((a, m) => a + Number(m[1]), 0); ok(String(sum) === n, `แยกขั้นงานค้างรวมกัน ${sum} = ค้าง ${n}`); }
   }
 
   // intent แปลกๆ ไม่พัง

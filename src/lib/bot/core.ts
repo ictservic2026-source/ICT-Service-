@@ -377,6 +377,62 @@ function ticketCard(user: StaffUser, t: Ticket, s: TicketService | undefined, c:
 }
 
 /* ─────────────────────────── สรุป ─────────────────────────── */
+/* ─────────────── ตัวเลขสรุปชุดเดียว (ใช้ทั้งสรุปวัน/สัปดาห์/เดือน ให้ตรงกับหน้า Dashboard) ───────────────
+ * - แจ้งเข้า   = request_date อยู่ในช่วง
+ * - ปิดงาน     = สถานะ DONE และ closed_at (เวลาที่กดปิดในระบบ — แบบเดียวกับ Dashboard) อยู่ในช่วง · ไม่มี closed_at ใช้ "วันที่เสร็จ"
+ * - ค่าใช้จ่าย  = ของงานที่แจ้งเข้าในช่วง (แบบเดียวกับกราฟค่าใช้จ่ายรายเดือนใน Dashboard)
+ * - ประเมิน    = แบบประเมินที่ส่งเข้ามาในช่วง
+ * งานที่แจ้งเข้า = ปิดแล้ว + ยังค้าง + ไม่อนุมัติ/ยกเลิก เสมอ (บวกกันลงตัว)
+ */
+function closedAtOf(c: Ctx, t: Ticket): string {
+  if (t.closed_at) return t.closed_at;
+  const f = c.svc.get(t.ticket_no)?.finish_date;
+  return f ? new Date(Date.parse(`${f.slice(0, 10)}T00:00:00Z`) - 7 * 36e5).toISOString() : '';
+}
+function periodFigures(c: Ctx, since: string, until: string) {
+  const T = c.snap.tickets;
+  const inR = (iso: string | null | undefined) => !!iso && iso >= since && iso < until;
+  const created = T.filter((t) => inR(t.request_date));
+  const done = created.filter((t) => t.status === 'DONE');
+  const doneSameRange = done.filter((t) => inR(closedAtOf(c, t))).length;
+  const open = created.filter((t) => STATUS_META[t.status]?.pending);
+  const voided = created.filter((t) => t.status === 'REJECTED' || t.status === 'CANCELLED');
+  const closed = T.filter((t) => t.status === 'DONE' && inR(closedAtOf(c, t)));
+  const carried = closed.filter((t) => t.request_date < since).length;
+  const cost = created.reduce((n, t) => n + (Number(c.svc.get(t.ticket_no)?.repair_cost) || 0), 0);
+  const scores = c.snap.surveys.filter((x) => inR(x.created_at) && x.score_total != null).map((x) => Number(x.score_total));
+  return { created, done, doneSameRange, open, voided, closed, carried, cost, scores };
+}
+/** แยกงานค้างตามขั้นตอน (เรียงตามลำดับ flow) เช่น "รอ ITL 2 (ICT-2612-1, ICT-2612-4)" */
+const STAGE_ORDER = ['OPEN', 'MGR_WAIT', 'ICO_WORK', 'ITL_WAIT', 'ITM_WAIT', 'ICO_FINAL'];
+function stageBreakdown(c: Ctx, open: Ticket[], withNos = true): string[] {
+  const g = new Map<string, Ticket[]>();
+  for (const t of [...open].sort((a, b) => STAGE_ORDER.indexOf(a.status) - STAGE_ORDER.indexOf(b.status) || a.request_date.localeCompare(b.request_date))) {
+    const w = ['ICO_WORK', 'ICO_FINAL'].includes(t.status) ? wsOf(c, c.svc.get(t.ticket_no)?.work_status) : null;
+    const k = `${STATUS_META[t.status]?.short ?? t.status}${w && isWaiting(c, w.code) ? ` · ${w.name_th}` : ''}`;
+    g.set(k, [...(g.get(k) ?? []), t]);
+  }
+  return [...g.entries()].map(([k, l]) => `   – ${k} ${l.length}${withNos ? ` (${l.slice(0, 4).map((t) => t.ticket_no).join(', ')}${l.length > 4 ? ` +${l.length - 4}` : ''})` : ''}`);
+}
+
+function figureLines(f: ReturnType<typeof periodFigures>, label: string, c?: Ctx): string[] {
+  const later = f.done.length - f.doneSameRange;
+  const other = f.created.length - f.done.length - f.open.length - f.voided.length;
+  return [
+    `งานที่แจ้งเข้า${label} ${f.created.length} งาน${f.created.length ? ' — ตอนนี้:' : ''}`,
+    ...(f.created.length ? [
+      `• ปิดแล้ว ${f.done.length} งาน${later > 0 ? ` (ปิด${label} ${f.doneSameRange} · ปิดหลังจากนั้น ${later})` : ''}`,
+      `• ยังค้าง ${f.open.length} งาน`,
+      ...(c && f.open.length ? stageBreakdown(c, f.open) : []),
+      ...(f.voided.length ? [`• ไม่อนุมัติ/ยกเลิก ${f.voided.length} งาน`] : []),
+      ...(other > 0 ? [`• สถานะอื่น ${other} งาน`] : []),
+      ...(f.cost ? [`• ค่าใช้จ่ายของงานชุดนี้ ${fmtBaht(f.cost)}`] : []),
+    ] : []),
+    `งานที่ปิด${label}ทั้งหมด ${f.closed.length} งาน${f.carried ? ` (เป็นงานที่แจ้งมาก่อนหน้า ${f.carried})` : ''}`,
+    ...(f.scores.length ? [`แบบประเมินที่ได้รับ${label} ${f.scores.length} ฉบับ · เฉลี่ย ${(f.scores.reduce((a, b) => a + b, 0) / f.scores.length).toFixed(1)}/100`] : []),
+  ];
+}
+
 function summaryMessage(user: StaffUser, c: Ctx, period: 'today' | 'week' | 'month'): LineMessage {
   const now = c.now;
   // นับวันตามเวลาไทย (UTC+7)
@@ -387,22 +443,15 @@ function summaryMessage(user: StaffUser, c: Ctx, period: 'today' | 'week' | 'mon
   const since = new Date(startTh.getTime() - 7 * 36e5).toISOString();
   const sinceDay = startTh.toISOString().slice(0, 10);
   const label = period === 'today' ? 'วันนี้' : period === 'week' ? 'สัปดาห์นี้' : 'เดือนนี้';
-  const T = c.snap.tickets;
-  const created = T.filter((t) => t.request_date >= since);
-  const closed = T.filter((t) => t.status === 'DONE' && (c.svc.get(t.ticket_no)?.finish_date ?? '') >= sinceDay);
-  const open = T.filter((t) => STATUS_META[t.status]?.pending);
-  const cost = closed.reduce((n, t) => n + (Number(c.svc.get(t.ticket_no)?.repair_cost) || 0), 0);
-  const scores = c.snap.surveys.filter((s) => s.created_at >= since && s.score_total != null).map((s) => Number(s.score_total));
+  const f = periodFigures(c, since, new Date(now.getTime() + 60e3).toISOString());
+  const allOpen = c.snap.tickets.filter((t) => STATUS_META[t.status]?.pending).length;
   const { mine } = myWorkGroups(user.role, c);
   const myCount = mine.reduce((n, g) => n + g.items.length, 0);
   const lines = [
     `📊 สรุป${label} (${fmtDate(sinceDay)}${period === 'today' ? '' : ` – ${fmtDate(now.toISOString())}`})`,
-    `• งานเข้าใหม่ ${created.length} งาน`,
-    `• ปิดงานแล้ว ${closed.length} งาน${cost ? ` · ค่าใช้จ่ายรวม ${fmtBaht(cost)}` : ''}`,
-    `• งานที่ยังเปิดอยู่ทั้งหมด ${open.length} งาน`,
-    `• รอคุณดำเนินการ ${myCount} งาน`,
+    ...figureLines(f, label, c),
+    `งานค้างทั้งระบบตอนนี้ ${allOpen} งาน · รอคุณดำเนินการ ${myCount} งาน`,
   ];
-  if (scores.length) lines.push(`• ความพึงพอใจเฉลี่ย ${(scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1)}/100 (${scores.length} แบบประเมิน)`);
   return text(lines.join('\n'), [
     { label: 'งานของฉัน', text: 'งานของฉัน' },
     ...(period !== 'today' ? [{ label: 'สรุปวันนี้', text: 'สรุปวันนี้' }] : []),
@@ -413,21 +462,8 @@ function summaryMessage(user: StaffUser, c: Ctx, period: 'today' | 'week' | 'mon
 
 /** สรุปของเดือนที่ระบุ (เช่น "สรุปเดือน 10") */
 function summaryMonthMessage(c: Ctx, mr: MonthRange): LineMessage {
-  const T = c.snap.tickets;
-  const s = (t: Ticket) => c.svc.get(t.ticket_no);
-  const created = T.filter((t) => t.request_date >= mr.since && t.request_date < mr.until);
-  const closed = T.filter((t) => t.status === 'DONE' && (s(t)?.finish_date ?? '') >= mr.sinceDay && (s(t)?.finish_date ?? '') < mr.untilDay);
-  const stillOpen = created.filter((t) => STATUS_META[t.status]?.pending);
-  const voided = created.filter((t) => t.status === 'REJECTED' || t.status === 'CANCELLED');
-  const cost = closed.reduce((n, t) => n + (Number(s(t)?.repair_cost) || 0), 0);
-  const scores = c.snap.surveys.filter((x) => x.created_at >= mr.since && x.created_at < mr.until && x.score_total != null).map((x) => Number(x.score_total));
-  const lines = [
-    `📊 สรุปเดือน${mr.label}`,
-    `• งานเข้าใหม่ ${created.length} งาน${voided.length ? ` (ไม่อนุมัติ/ยกเลิก ${voided.length})` : ''}`,
-    `• ปิดงานในเดือนนี้ ${closed.length} งาน${cost ? ` · ค่าใช้จ่ายรวม ${fmtBaht(cost)}` : ''}`,
-    `• งานของเดือนนี้ที่ยังค้าง ${stillOpen.length} งาน`,
-  ];
-  if (scores.length) lines.push(`• ความพึงพอใจเฉลี่ย ${(scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1)}/100 (${scores.length} แบบประเมิน)`);
+  const f = periodFigures(c, mr.since, mr.until);
+  const lines = [`📊 สรุปเดือน${mr.label}`, ...figureLines(f, 'ในเดือนนี้', c)];
   const ym = mr.sinceDay.slice(0, 7);
   return text(lines.join('\n'), [
     { label: 'ดูงานเดือนนี้', data: pb({ a: 'find', g: 'all', m: ym }), display: `ดูงานเดือน${mr.label}` },
@@ -546,8 +582,11 @@ function statsMessage(c: Ctx, dim: StatDim, range: keyof typeof RANGE_LABEL, que
   const until = mr ? mr.until : '9999';
   const s = (t: Ticket) => c.svc.get(t.ticket_no);
   const q = (query ?? '').trim().toLowerCase();
-  const list = c.snap.tickets.filter((t) => t.request_date >= since && t.request_date < until && t.status !== 'REJECTED' && t.status !== 'CANCELLED')
-    .filter((t) => !q || [t.department, t.requester_name, t.issue_detail, t.asset_id, s(t)?.job_category].some((v) => String(v ?? '').toLowerCase().includes(q)));
+  // คำค้นใช้วิธีเดียวกับการค้นงาน (หลายคำ / ทนสะกดผิด) — ตัวเลขจัดอันดับจึงตรงกับรายการที่ค้นได้
+  const terms = q ? searchTerms({ keywords: q.split(/\s+/) }) : [];
+  const all = c.snap.tickets.filter((t) => t.request_date >= since && t.request_date < until).filter((t) => matchAny(haystack(t, s(t)), terms));
+  const list = all.filter((t) => t.status !== 'REJECTED' && t.status !== 'CANCELLED');
+  const voidedN = all.length - list.length;
   const key = (t: Ticket): string => {
     switch (dim) {
       case 'department': return t.department || '-';
@@ -566,10 +605,11 @@ function statsMessage(c: Ctx, dim: StatDim, range: keyof typeof RANGE_LABEL, que
     m.set(k, v);
   }
   const rows = [...m.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 10);
-  const title = `📈 จัดอันดับตาม${DIM_LABEL[dim]} · ${mr ? `เดือน${mr.label}` : RANGE_LABEL[range]}${q ? ` · "${query!.trim()}"` : ''} (${list.length} งาน)`;
+  const title = `📈 จัดอันดับตาม${DIM_LABEL[dim]} · ${mr ? `เดือน${mr.label}` : RANGE_LABEL[range]}${q ? ` · "${query!.trim()}"` : ''} (${list.length} งาน${voidedN ? ` · ไม่นับไม่อนุมัติ/ยกเลิก ${voidedN}` : ''})`;
   if (!rows.length) return text(`${title}\nไม่มีงานในช่วงนี้`);
   const lines = [title, ''];
   rows.forEach(([k, v], i) => lines.push(`${i + 1}. ${clip(k, 30)} — ${v.n} งาน${v.open ? ` (ค้าง ${v.open})` : ''}${v.cost ? ` · ${fmtBaht(v.cost)}` : ''}`));
+  lines.push('', 'นับตามวันที่แจ้ง · ค่าใช้จ่าย = ของงานที่แจ้งในช่วงนี้');
   if (m.size > 10) lines.push(`… อีก ${m.size - 10} รายการ`);
   const q2 = (['department', 'category', 'asset'] as StatDim[]).filter((x) => x !== dim)
     .map((x) => ({ label: `ตาม${DIM_LABEL[x]}`, data: pb({ a: 'stats', dm: x, r: range, ...(mr ? { m: mr.sinceDay.slice(0, 7) } : {}) }), display: `จัดอันดับตาม${DIM_LABEL[x]} ${mr ? `เดือน${mr.label}` : RANGE_LABEL[range]}` }));
@@ -973,6 +1013,8 @@ function agentSystem(user: StaffUser, c: Ctx): string {
     '- ตอบตรงประเด็นแบบเลขาที่รู้งาน ภาษาไทยกระชับ เป็นกันเอง ห้ามทักทายยาว ห้ามขึ้นต้น "เรียน…"',
     '- บรรทัดแรก = คำตอบหลัก (เช่น "มี 2 เคสครับ" / "ICT-2612-3 ตอนนี้รอ IT Manager อนุมัติ 2 วันแล้ว")',
     '- รายการเคส: 1 บรรทัดต่อเคส ขึ้นต้นด้วย • เลขงาน · อาการสั้น → สิ่งที่ทำ · สถานะ/ค่าใช้จ่าย/วันที่',
+    '- ตัวเลขจากเครื่องมือ summary/stats ให้ยกมาครบพร้อมคำอธิบายกำกับเดิม (เช่น "แจ้งเข้าในเดือน" กับ "ปิดในเดือน" เป็นคนละฐาน) ห้ามตัดค่าใช้จ่ายทิ้ง ห้ามเปลี่ยนชื่อหัวข้อจนความหมายเพี้ยน',
+    '- ถามว่างานค้าง "ขั้นไหน/ติดที่ใคร" → ใช้ search_tickets status=open (ใส่เดือน/ช่วงถ้าถามต่อจากสรุปเดือน) แล้วจัดกลุ่มตามขั้น เรียงตาม flow: คำขอใหม่/รอหัวหน้า → ICO ดำเนินการ (ระบุถ้ารอของ/PR) → รอ ITL → รอ IT MGR → อนุมัติแล้วรอปิด · แต่ละกลุ่มบอกจำนวน แล้วตามด้วยเลขงาน อาการสั้น ค้างกี่วัน และจำนวนรวมทุกกลุ่มต้องเท่ากับจำนวนค้างทั้งหมด',
     '- ไม่เกิน ~15 บรรทัด ห้ามใช้ markdown (**, #, ตาราง) · เงินใช้ ฿ · วันที่แบบไทยสั้น (5 ธ.ค. 69)',
     '- ห้ามแต่งตัวเลข ชื่อ วันที่ เลขงาน ที่ไม่ได้มาจากผลของเครื่องมือ · ข้อมูลไม่พอให้บอกตรงๆ',
     '- ถ้าเห็นประเด็นที่ผู้ถามควรรู้ (เลยกำหนด ค้างนาน เสียซ้ำเครื่องเดิม ค่าใช้จ่ายสูงผิดปกติ) เติมท้าย 1 บรรทัด ขึ้นต้นด้วย "💡"',
