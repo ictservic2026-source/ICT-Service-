@@ -319,7 +319,8 @@ export function deptBars(c: Ctx) {
   const rows = Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ k, n }));
   return { rows, max: Math.max(...rows.map((r) => r.n), 1) };
 }
-export interface MonthRow { y: number; m: number; key: string; total: number; done: number; open: number; avg: number | null; sel: boolean }
+/** total = done + open + voided เสมอ (ไม่อนุมัติ/ยกเลิก ไม่นับเป็นงานค้าง) */
+export interface MonthRow { y: number; m: number; key: string; total: number; done: number; open: number; voided: number; avg: number | null; sel: boolean }
 export function monthRows(c: Ctx, now = new Date()): MonthRow[] {
   const base = c.d.tickets.filter((t) => c.pass(t, 'date'));
   const out: MonthRow[] = [];
@@ -329,7 +330,8 @@ export function monthRows(c: Ctx, now = new Date()): MonthRow[] {
     const rows = base.filter((t) => { if (!t.request_date) return false; const x = new Date(t.request_date); return x.getFullYear() === y && x.getMonth() === m; });
     const sc = rows.map((t) => c.d.survey.get(t.ticket_no)).filter((x): x is Survey => !!x).map((s) => s.score_total || 0);
     const done = rows.filter((t) => t.status === 'DONE').length;
-    out.push({ y, m, key: `${y}-${String(m + 1).padStart(2, '0')}`, total: rows.length, done, open: rows.length - done,
+    const voided = rows.filter((t) => t.status === 'REJECTED' || t.status === 'CANCELLED').length;
+    out.push({ y, m, key: `${y}-${String(m + 1).padStart(2, '0')}`, total: rows.length, done, open: rows.length - done - voided, voided,
       avg: sc.length ? sc.reduce((a, b) => a + b, 0) / sc.length : null, sel: isMonthInRange(y, m, c.range) });
   }
   return out;

@@ -246,7 +246,19 @@ async function main() {
       const [y, m] = ym.split('-').map(Number);
       const key = (iso: string | null) => { if (!iso) return ''; const x = new Date(Date.parse(iso) + 7 * 36e5); return `${x.getUTCFullYear()}-${String(x.getUTCMonth() + 1).padStart(2, '0')}`; };
       const exp = sn.tickets.filter((x) => x.status === 'DONE' && key(x.closed_at) === `${y}-${String(m).padStart(2, '0')}`).length;
-      ok(num(/งานที่ปิดในเดือนนี้ทั้งหมด (\d+)/) === exp, `สรุป ${ym}: ปิดในเดือน = ${exp} ตรงกับ Dashboard (closed_at)`);
+      ok(num(/งานที่กดปิดในเดือนนี้ทั้งหมด (\d+)/) === exp, `สรุป ${ym}: ปิดในเดือน = ${exp} ตรงกับ Dashboard (closed_at)`);
+    }
+    // ทุกปุ่มในสรุปเดือน กดแล้วจำนวนเลขงานต้องเท่ากับตัวเลขในสรุป
+    {
+      const sm = await handleIntent(d, U('1'), 'r', { action: 'summary', month: '2026-11' });
+      const qs = (JSON.stringify(sm).match(/a=find[^"]*/g) ?? []).map((x) => x.replace(/\\u0026/g, '&'));
+      ok(qs.length >= 4, `สรุปเดือนมีปุ่มสืบย้อน ${qs.length} ปุ่ม`);
+      const labels = [...JSON.stringify(sm).matchAll(/"label":"([^"]+?) (\d+)","data":"(a=find[^"]*)"/g)];
+      for (const [, lb, n, data] of labels) {
+        const rr2 = await handleEvent(d, post(U('1'), data.replace(/\\u0026/g, '&')));
+        const got = (txt(rr2).match(/— (\d+) งาน/) ?? [])[1];
+        ok(got === n, `ปุ่ม "${lb} ${n}" กดแล้วได้ ${got} งาน`);
+      }
     }
     { const rr = await handleIntent(d, U('1'), 'r', { action: 'summary', month: '2026-11' }); console.log('--- สรุปเดือน ---\n' + txt(rr)); const n = (txt(rr).match(/ยังค้าง (\d+)/) ?? [])[1]; const sum = [...txt(rr).matchAll(/^   – .*? (\d+)(?: \(|$)/gm)].reduce((a, m) => a + Number(m[1]), 0); ok(String(sum) === n, `แยกขั้นงานค้างรวมกัน ${sum} = ค้าง ${n}`); }
   }

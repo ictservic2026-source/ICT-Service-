@@ -103,7 +103,7 @@ ok(data.tickets.length > 20, 'ข้อมูลจำลองมีงาน�
 {
   const rows = monthRows(ctx());
   eq(rows.length, 12, 'สรุปรายเดือนมี 12 เดือน');
-  ok(rows.every((m) => m.done + m.open === m.total), 'แต่ละเดือน: เสร็จสิ้น + ค้าง = ทั้งหมด');
+  ok(rows.every((m) => m.done + m.open + m.voided === m.total), 'แต่ละเดือน: เสร็จสิ้น + ค้าง + ยกเลิก = ทั้งหมด');
   eq(rows.filter((m) => m.sel).length, 0, 'โหมดทุกช่วงเวลา ไม่ไฮไลต์เดือนไหน');
   const one = monthRows(makeCtx(data, { ...defaultFilter(), mode: 'month', month: rows[11].key }));
   eq(one.filter((m) => m.sel).length, 1, 'เลือกเดือนเดียว ไฮไลต์เดือนเดียว');

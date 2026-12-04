@@ -503,7 +503,7 @@ function extras(c: Ctx) {
 
   return {
     costOf, oldest, costMonths, costByMonth, deptRows, heat, staffRows, costDept, topCost, scoreDist, satMonths, lowScores,
-    monthTable: months.filter((m) => m.total || m.done || m.open || m.sel).map((m) => ({ ...m, cost: costByMonth[m.key] || 0 })),
+    monthTable: months.filter((m) => m.total || m.done || m.open || m.voided || m.sel).map((m) => ({ ...m, cost: costByMonth[m.key] || 0 })),
     full100: scored.filter((x) => x.s.score_total === 100).length,
   };
 }
@@ -588,6 +588,7 @@ const MONTH_COLS: SortCol<MonthTableRow>[] = [
   { key: 'total', label: 'ทั้งหมด', sortBy: (r) => r.total, align: 'right', desc: true },
   { key: 'done', label: 'เสร็จสิ้น', sortBy: (r) => r.done, align: 'right', desc: true },
   { key: 'open', label: 'ค้าง', sortBy: (r) => r.open, align: 'right', desc: true },
+  { key: 'voided', label: 'ยกเลิก', sortBy: (r) => r.voided, align: 'right', desc: true },
   { key: 'cost', label: 'ค่าใช้จ่าย', sortBy: (r) => r.cost, align: 'right', desc: true },
   { key: 'avg', label: 'คะแนนเฉลี่ย', sortBy: (r) => r.avg, align: 'right', desc: true, cls: 'px-4' },
 ];
@@ -609,6 +610,7 @@ function MonthTable({ rows, onPick }: { rows: MonthTableRow[]; onPick: (key: str
               <td className="num px-3 py-1.5 text-right">{m.total}</td>
               <td className="num px-3 py-1.5 text-right">{m.done}</td>
               <td className="num px-3 py-1.5 text-right">{m.open}</td>
+              <td className="num px-3 py-1.5 text-right">{m.voided}</td>
               <td className="num px-3 py-1.5 text-right">{fmtBaht(m.cost)}</td>
               <td className="num px-4 py-1.5 text-right">{m.avg != null ? m.avg.toFixed(1) : '—'}</td>
             </tr>

@@ -158,11 +158,11 @@ const matchAny = (h: string, terms: string[]) => {
   return terms.some((w) => h.includes(w) || (fold(w).length >= 3 && hf.includes(fold(w))));
 };
 
-export type FindGroup = 'waiting' | 'itl' | 'itm' | 'mgr' | 'ico' | 'final' | 'open' | 'urgent' | 'done' | 'all';
+export type FindGroup = 'waiting' | 'itl' | 'itm' | 'mgr' | 'ico' | 'final' | 'open' | 'urgent' | 'done' | 'void' | 'closedm' | 'all';
 const FIND_LABEL: Record<FindGroup, string> = {
   waiting: 'รอของ / PR / รอผู้ขาย', itl: 'รอ ITL ตรวจ', itm: 'รอ IT Manager อนุมัติ', mgr: 'รอหัวหน้างานอนุมัติ',
   ico: 'ICO กำลังดำเนินการ', final: 'อนุมัติแล้ว รอปิดงาน', open: 'งานที่ยังเปิดอยู่ทั้งหมด', urgent: 'ด่วน / เลยกำหนด',
-  done: 'ปิดงานแล้ว', all: 'ทุกงาน',
+  done: 'ปิดงานแล้ว', void: 'ไม่อนุมัติ / ยกเลิก', closedm: 'งานที่กดปิดในเดือน', all: 'ทุกงาน',
 };
 
 /* ─────────────────────────── helpers ─────────────────────────── */
@@ -381,7 +381,9 @@ function ticketCard(user: StaffUser, t: Ticket, s: TicketService | undefined, c:
  * - แจ้งเข้า   = request_date อยู่ในช่วง
  * - ปิดงาน     = สถานะ DONE และ closed_at (เวลาที่กดปิดในระบบ — แบบเดียวกับ Dashboard) อยู่ในช่วง · ไม่มี closed_at ใช้ "วันที่เสร็จ"
  * - ค่าใช้จ่าย  = ของงานที่แจ้งเข้าในช่วง (แบบเดียวกับกราฟค่าใช้จ่ายรายเดือนใน Dashboard)
- * - ประเมิน    = แบบประเมินที่ส่งเข้ามาในช่วง
+ * - ประเมิน    = แบบประเมินของงานที่แจ้งเข้าในช่วง (แบบเดียวกับ Dashboard)
+ * หน้า Dashboard หลักนับทุกอย่างตาม "วันที่แจ้ง" → ส่วน "งานที่แจ้งเข้า" ของบอตตรงกับ Dashboard
+ * บรรทัด "งานที่ปิดในเดือนนี้" เป็นมุมเสริม (นับตามวันที่ปิด) ไม่มีในการ์ดหลักของ Dashboard
  * งานที่แจ้งเข้า = ปิดแล้ว + ยังค้าง + ไม่อนุมัติ/ยกเลิก เสมอ (บวกกันลงตัว)
  */
 function closedAtOf(c: Ctx, t: Ticket): string {
@@ -400,7 +402,9 @@ function periodFigures(c: Ctx, since: string, until: string) {
   const closed = T.filter((t) => t.status === 'DONE' && inR(closedAtOf(c, t)));
   const carried = closed.filter((t) => t.request_date < since).length;
   const cost = created.reduce((n, t) => n + (Number(c.svc.get(t.ticket_no)?.repair_cost) || 0), 0);
-  const scores = c.snap.surveys.filter((x) => inR(x.created_at) && x.score_total != null).map((x) => Number(x.score_total));
+  // คะแนน = แบบประเมินของงานที่แจ้งเข้าในช่วงนี้ (แบบเดียวกับหน้า Dashboard)
+  const ids = new Set(created.map((t) => t.ticket_no));
+  const scores = c.snap.surveys.filter((x) => ids.has(x.ticket_no) && x.score_total != null).map((x) => Number(x.score_total));
   return { created, done, doneSameRange, open, voided, closed, carried, cost, scores };
 }
 /** แยกงานค้างตามขั้นตอน (เรียงตามลำดับ flow) เช่น "รอ ITL 2 (ICT-2612-1, ICT-2612-4)" */
@@ -427,9 +431,9 @@ function figureLines(f: ReturnType<typeof periodFigures>, label: string, c?: Ctx
       ...(f.voided.length ? [`• ไม่อนุมัติ/ยกเลิก ${f.voided.length} งาน`] : []),
       ...(other > 0 ? [`• สถานะอื่น ${other} งาน`] : []),
       ...(f.cost ? [`• ค่าใช้จ่ายของงานชุดนี้ ${fmtBaht(f.cost)}`] : []),
+      ...(f.scores.length ? [`• คะแนนประเมินของงานชุดนี้ เฉลี่ย ${(f.scores.reduce((a, b) => a + b, 0) / f.scores.length).toFixed(1)}/100 (${f.scores.length} ฉบับ)`] : []),
     ] : []),
-    `งานที่ปิด${label}ทั้งหมด ${f.closed.length} งาน${f.carried ? ` (เป็นงานที่แจ้งมาก่อนหน้า ${f.carried})` : ''}`,
-    ...(f.scores.length ? [`แบบประเมินที่ได้รับ${label} ${f.scores.length} ฉบับ · เฉลี่ย ${(f.scores.reduce((a, b) => a + b, 0) / f.scores.length).toFixed(1)}/100`] : []),
+    `อีกมุม: งานที่กดปิด${label}ทั้งหมด ${f.closed.length} งาน${f.carried ? ` (รวมงานที่แจ้งมาก่อนหน้า ${f.carried})` : ''}`,
   ];
 }
 
@@ -463,10 +467,17 @@ function summaryMessage(user: StaffUser, c: Ctx, period: 'today' | 'week' | 'mon
 /** สรุปของเดือนที่ระบุ (เช่น "สรุปเดือน 10") */
 function summaryMonthMessage(c: Ctx, mr: MonthRange): LineMessage {
   const f = periodFigures(c, mr.since, mr.until);
-  const lines = [`📊 สรุปเดือน${mr.label}`, ...figureLines(f, 'ในเดือนนี้', c)];
+  const lines = [`📊 สรุปเดือน${mr.label}`, ...figureLines(f, 'ในเดือนนี้', c), '',
+    'ℹ️ ชุดบนนับตามวันที่แจ้ง ตรงกับหน้า Dashboard เมื่อเลือกเดือนเดียวกัน · กดปุ่มด้านล่างเพื่อดูเลขงานของแต่ละยอด'];
   const ym = mr.sinceDay.slice(0, 7);
+  // ทุกตัวเลขกดดูรายการเลขงานได้ — สืบย้อนได้ว่ามาจากงานไหนบ้าง
+  const drill = (g: FindGroup, label: string, n: number, show: string) => (n ? [{ label: clip(`${label} ${n}`, 20), data: pb({ a: 'find', g, m: ym }), display: `${show} เดือน${mr.label}` }] : []);
   return text(lines.join('\n'), [
-    { label: 'ดูงานเดือนนี้', data: pb({ a: 'find', g: 'all', m: ym }), display: `ดูงานเดือน${mr.label}` },
+    ...drill('all', 'แจ้งเข้า', f.created.length, 'ดูงานที่แจ้งเข้า'),
+    ...drill('done', 'ปิดแล้ว', f.done.length, 'ดูงานที่ปิดแล้ว'),
+    ...drill('open', 'ค้าง', f.open.length, 'ดูงานที่ค้าง'),
+    ...drill('void', 'ยกเลิก', f.voided.length, 'ดูงานที่ไม่อนุมัติ/ยกเลิก'),
+    ...drill('closedm', 'กดปิดในเดือน', f.closed.length, 'ดูงานที่กดปิด'),
     { label: 'แผนกที่แจ้งเยอะ', data: pb({ a: 'stats', dm: 'department', m: ym }), display: `แผนกที่แจ้งเยอะ เดือน${mr.label}` },
     { label: 'ประเภทงาน', data: pb({ a: 'stats', dm: 'category', m: ym }), display: `ประเภทงาน เดือน${mr.label}` },
   ]);
@@ -550,26 +561,37 @@ function findMessage(c: Ctx, group: FindGroup, query: string | null | undefined,
     itl: (t) => t.status === 'ITL_WAIT', itm: (t) => t.status === 'ITM_WAIT',
     mgr: (t) => t.status === 'OPEN' || t.status === 'MGR_WAIT', ico: (t) => t.status === 'ICO_WORK',
     final: (t) => t.status === 'ICO_FINAL', open: pending, urgent: (t) => pending(t) && isUrgent(t, s(t), c.now),
-    done: (t) => t.status === 'DONE', all: () => true,
+    done: (t) => t.status === 'DONE', void: (t) => t.status === 'REJECTED' || t.status === 'CANCELLED',
+    closedm: (t) => t.status === 'DONE', all: () => true,
   };
   const q = (query ?? '').trim().toLowerCase();
   const terms = searchTerms({ query, keywords });
   const hit = (t: Ticket) => matchAny(haystack(t, s(t)), terms);
-  const inMonth = (t: Ticket) => !mr || (t.request_date >= mr.since && t.request_date < mr.until);
+  // closedm = นับตามวันที่กดปิด · กลุ่มอื่นนับตามวันที่แจ้ง (ตรงกับบรรทัดในสรุปเดือน)
+  const inMonth = (t: Ticket) => {
+    if (!mr) return true;
+    const at = group === 'closedm' ? closedAtOf(c, t) : t.request_date;
+    return !!at && at >= mr.since && at < mr.until;
+  };
   const list = c.snap.tickets.filter((t) => test[group](t) && hit(t) && inMonth(t))
     .sort((a, b) => group === 'done' || group === 'all' ? b.request_date.localeCompare(a.request_date) : stageStart(a).localeCompare(stageStart(b)));
-  const title = `🔎 ${mr && group === 'all' ? 'งานที่แจ้ง' : FIND_LABEL[group]}${mr ? ` · เดือน${mr.label}` : ''}${q ? ` · "${query!.trim()}"` : ''} — ${list.length} งาน`;
+  const cost = list.reduce((n, t) => n + (Number(s(t)?.repair_cost) || 0), 0);
+  const basis = mr ? (group === 'closedm' ? ' (นับตามวันที่กดปิด)' : ' (นับตามวันที่แจ้ง)') : '';
+  const title = `🔎 ${mr && group === 'all' ? 'งานที่แจ้ง' : FIND_LABEL[group]}${mr ? ` · เดือน${mr.label}` : ''}${basis}${q ? ` · "${query!.trim()}"` : ''} — ${list.length} งาน${cost ? ` · ค่าใช้จ่ายรวม ${fmtBaht(cost)}` : ''}`;
   if (!list.length) return text(`${title}\nไม่พบงานตามเงื่อนไขนี้`, [{ label: 'งานของฉัน', text: 'งานของฉัน' }]);
   const lines = [title, ''];
-  list.slice(0, 15).forEach((t, i) => {
+  const SHOW = 25;
+  list.slice(0, SHOW).forEach((t, i) => {
     const w = wsOf(c, s(t)?.work_status);
     const parts = [clip(t.issue_detail, 36), `${t.requester_name} (${t.department})`];
     if (w) parts.push(`${w.icon ?? ''}${w.name_th}${s(t)?.work_status_note ? `: ${clip(s(t)?.work_status_note, 30)}` : ''}`.trim());
     else if (group === 'open' || group === 'all' || group === 'urgent' || group === 'done') parts.push(STATUS_META[t.status]?.short ?? t.status);
     if (pending(t)) parts.push(waitLabel(stageStart(t), c.now));
+    if (group === 'closedm' || group === 'done') { const at = closedAtOf(c, t); if (at) parts.push(`ปิด ${fmtDate(at)}`); }
+    if (Number(s(t)?.repair_cost) > 0) parts.push(fmtBaht(Number(s(t)?.repair_cost)));
     lines.push(`${i + 1}. ${t.ticket_no} · ${parts.join(' · ')}`);
   });
-  if (list.length > 15) lines.push(`… อีก ${list.length - 15} งาน — ดูทั้งหมดในเว็บ ${portalUrl(base, user.role)}`);
+  if (list.length > SHOW) lines.push(`… อีก ${list.length - SHOW} งาน — ดูทั้งหมดในเว็บ ${portalUrl(base, user.role)}`);
   return text(lines.join('\n'), [
     ...list.slice(0, 10).map((t) => ({ label: t.ticket_no, data: pb({ a: 't', no: t.ticket_no }), display: t.ticket_no })),
     { label: 'งานของฉัน', text: 'งานของฉัน' },
@@ -1046,7 +1068,8 @@ async function runTool(
         itl: (t) => t.status === 'ITL_WAIT', itm: (t) => t.status === 'ITM_WAIT',
         mgr: (t) => t.status === 'OPEN' || t.status === 'MGR_WAIT', ico: (t) => t.status === 'ICO_WORK',
         final: (t) => t.status === 'ICO_FINAL', open: pending, urgent: (t) => pending(t) && isUrgent(t, s(t), c.now),
-        done: (t) => t.status === 'DONE', all: () => true,
+        done: (t) => t.status === 'DONE', void: (t) => t.status === 'REJECTED' || t.status === 'CANCELLED',
+        closedm: (t) => t.status === 'DONE', all: () => true,
       };
       const list = c.snap.tickets
         .filter((t) => t.request_date >= since && t.request_date < until && groupTest[g](t))

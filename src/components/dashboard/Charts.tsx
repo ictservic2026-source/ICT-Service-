@@ -51,7 +51,7 @@ export function MonthlyChart({ rows, onPick }: { rows: MonthRow[]; onPick?: (key
     <div className="flex items-end gap-1.5 overflow-x-auto pt-2 pb-1" role="img" aria-label="กราฟรายเดือน">
       {rows.map((r) => (
         <button type="button" key={r.key} data-month={r.key} disabled={!onPick} onClick={() => onPick?.(r.key)} aria-label={`กรองเดือน ${MONTH_SHORT[r.m]} ${r.y + 543} (${r.total} รายการ)`}
-          className={`flex min-w-[34px] flex-1 flex-col items-center gap-1 rounded-lg px-0.5 ${onPick ? 'cursor-pointer hover:bg-surface-2' : ''} ${r.sel ? 'bg-brand-pale' : ''}`} title={`${MONTH_SHORT[r.m]} ${r.y + 543}: ทั้งหมด ${r.total}, เสร็จ ${r.done}${r.avg != null ? `, คะแนน ${r.avg.toFixed(1)}` : ''}`}>
+          className={`flex min-w-[34px] flex-1 flex-col items-center gap-1 rounded-lg px-0.5 ${onPick ? 'cursor-pointer hover:bg-surface-2' : ''} ${r.sel ? 'bg-brand-pale' : ''}`} title={`${MONTH_SHORT[r.m]} ${r.y + 543}: ทั้งหมด ${r.total} = เสร็จ ${r.done} + ค้าง ${r.open}${r.voided ? ` + ยกเลิก ${r.voided}` : ''}${r.avg != null ? `, คะแนน ${r.avg.toFixed(1)}` : ''}`}>
           <span className="num text-[10px] text-mute">{r.total || ''}</span>
           <div className="flex w-full items-end" style={{ height: H }}>
             <div className="relative w-full overflow-hidden rounded-t bg-brand/35" style={{ height: Math.max(r.total ? 3 : 0, Math.round((r.total / max) * H)) }}>
