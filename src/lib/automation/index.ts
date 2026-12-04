@@ -18,7 +18,9 @@ export function getAutomation(): AutomationService {
   const mode = process.env.NEXT_PUBLIC_AUTOMATION_MODE;
   if (mode === 'n8n') {
     if (typeof window === 'undefined') {
-      const url = process.env.N8N_WEBHOOK_URL || process.env.NEXT_PUBLIC_N8N_WEBHOOK_URL;
+      // ฝั่งเซิร์ฟเวอร์ (แชตบอตอนุมัติ) → ผ่าน /api/notify ของเว็บเอง เพื่อตรวจ + เติมรายละเอียดงานแบบเดียวกับเบราว์เซอร์
+      const base = (process.env.APP_BASE_URL || '').replace(/\/+$/, '');
+      const url = base ? `${base}/api/notify` : (process.env.N8N_WEBHOOK_URL || process.env.NEXT_PUBLIC_N8N_WEBHOOK_URL);
       if (url) instance = new N8nAutomation(url, { 'x-ict-bot-secret': process.env.BOT_API_SECRET ?? '', 'ngrok-skip-browser-warning': '1' });
     } else {
       instance = new N8nAutomation(process.env.NEXT_PUBLIC_N8N_WEBHOOK_URL || '/api/notify');

@@ -259,7 +259,10 @@ export function RequestForm() {
 export function RequestSuccess({ done, onNew, mock, manual }: { done: Done; onNew: () => void; mock: boolean; manual: boolean }) {
   const toast = useToast();
   const { ticket, receipt } = done;
-  const approve = receipt?.messages.find((m) => m.kind === 'APPROVAL_EMAIL')?.links?.[0]?.href;
+  // ลิงก์อนุมัติของหัวหน้า: สร้างจาก token ของงานนี้ (ได้เสมอ) — สำรองด้วยลิงก์ในข้อความแจ้งเตือน
+  const approve = (ticket.approve_token && typeof window !== 'undefined' ? `${window.location.origin}/approve/${ticket.approve_token}` : '')
+    || receipt?.messages.find((m) => m.kind === 'APPROVAL_EMAIL')?.links?.[0]?.href;
+  const copyApprove = () => approve && navigator.clipboard?.writeText(approve).then(() => toast.success('คัดลอกลิงก์แล้ว — วางส่งให้หัวหน้าทาง LINE ได้เลย')).catch(() => toast.info(approve));
   return (
     <div role="status" className="flex flex-col items-center py-4 text-center" data-testid="request-success">
       <span className="flex size-14 items-center justify-center rounded-full bg-[var(--ok-bg)] text-ok"><CheckCircle2 className="size-7" aria-hidden /></span>
@@ -274,13 +277,17 @@ export function RequestSuccess({ done, onNew, mock, manual }: { done: Done; onNe
         <li>ส่งเลขที่งานและลิงก์ติดตามไปที่ {ticket.requester_email} แล้ว</li>
       </ul>
 
-      {manual && approve && (
-        <div className="mt-3 w-full max-w-lg rounded-2xl bg-[var(--warn-bg)] p-4 text-left text-sm text-[var(--warn-fg)]" data-testid="manual-approve">
-          <p className="font-semibold">ระบบยังไม่ส่งอีเมลอัตโนมัติ</p>
-          <p className="mt-1 text-xs">คัดลอกลิงก์นี้ส่งให้หัวหน้างานเพื่อขออนุมัติ หัวหน้าไม่ต้องเข้าสู่ระบบ</p>
-          <div className="mt-2 flex items-center gap-2">
-            <input readOnly value={approve} aria-label="ลิงก์อนุมัติสำหรับหัวหน้างาน" onFocus={(e) => e.currentTarget.select()} className="num min-w-0 flex-1 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink" />
-            <Button size="sm" variant="secondary" onClick={() => navigator.clipboard?.writeText(approve).then(() => toast.success('คัดลอกลิงก์แล้ว')).catch(() => toast.info(approve))}><Copy className="size-3.5" aria-hidden />คัดลอก</Button>
+      {approve && (
+        <div className={`mt-3 w-full max-w-lg rounded-2xl p-4 text-left text-sm ${manual ? 'bg-[var(--warn-bg)] text-[var(--warn-fg)]' : 'border border-brand-line bg-brand-pale text-ink'}`} data-testid="manual-approve">
+          <p className="font-semibold">{manual ? 'ระบบยังไม่ส่งอีเมลอัตโนมัติ — ส่งลิงก์นี้ให้หัวหน้างาน' : 'หัวหน้าไม่สะดวกเปิดอีเมล?'}</p>
+          <p className="mt-1 text-[13px] leading-relaxed text-sub">
+            คัดลอกลิงก์ด้านล่าง แล้ว<b className="text-ink">ส่งให้หัวหน้างานของคุณทาง LINE</b> หรือช่องทางที่สะดวก
+            หัวหน้ากดลิงก์แล้วอนุมัติได้ทันทีจากมือถือ ไม่ต้องเข้าสู่ระบบ
+          </p>
+          <p className="mt-1 text-xs text-mute">ลิงก์นี้ใช้อนุมัติงาน {ticket.ticket_no} เท่านั้น · ส่งให้หัวหน้างานผู้อนุมัติเท่านั้น ไม่ต้องกดเอง</p>
+          <div className="mt-2.5 flex items-center gap-2">
+            <input readOnly value={approve} aria-label="ลิงก์อนุมัติสำหรับหัวหน้างาน" onFocus={(e) => e.currentTarget.select()} className="num min-w-0 flex-1 rounded-lg border border-line bg-surface px-2.5 py-2 text-xs text-ink" />
+            <Button size="sm" onClick={copyApprove} data-testid="copy-approve"><Copy className="size-3.5" aria-hidden />คัดลอกลิงก์</Button>
           </div>
         </div>
       )}

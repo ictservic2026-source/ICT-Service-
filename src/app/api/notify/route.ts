@@ -57,7 +57,30 @@ export async function POST(req: Request) {
   if ('approve_link' in p) links.approve_link = t.approve_token ? `${base}/approve/${t.approve_token}` : '';
   if ('track_link' in p) links.track_link = t.track_token ? `${base}/track/${t.track_token}` : '';
   if ('survey_link' in p) links.survey_link = t.survey_token ? `${base}/survey/${t.survey_token}` : '';
-  const body = { ...p, ...fromDb, ...links };
+  // รายละเอียดงานที่ ICO/ITL บันทึก — เติมให้ทุกเหตุการณ์ (เช่น ITL อนุมัติ → IT Manager เห็นรายละเอียดงานในการ์ด LINE ด้วย)
+  // ใช้ค่าในเหตุการณ์ก่อน ถ้าไม่มีค่อยเติมจากฐานข้อมูล
+  const { data: sv } = await sb.from('ticket_services').select('*').eq('ticket_no', no).maybeSingle();
+  const work: Record<string, unknown> = {};
+  if (sv) {
+    let wsName = '';
+    if (sv.work_status) {
+      const { data: w } = await sb.from('work_status_master').select('name_th, icon').eq('code', sv.work_status).maybeSingle();
+      wsName = w ? `${w.icon ?? ''} ${w.name_th}`.trim() : String(sv.work_status);
+    }
+    const fill: Record<string, unknown> = {
+      staff_name: sv.staff_name, job_category: sv.job_category, service_asset_id: sv.asset_id, priority: sv.priority,
+      inspection_detail: sv.inspection_detail, action_detail: sv.action_detail, spare_parts: sv.spare_parts_detail,
+      repair_cost: sv.repair_cost, cost_estimate_min: sv.cost_estimate_min, cost_estimate_max: sv.cost_estimate_max,
+      finish_date: sv.finish_date, work_owner: sv.work_owner, work_status_name: wsName, work_status_note: sv.work_status_note,
+      recommendations: sv.recommendations, additional_notes: sv.additional_notes,
+    };
+    for (const [k, v] of Object.entries(fill)) {
+      if (v != null && v !== '' && (p[k] == null || p[k] === '' || p[k] === 0)) work[k] = v;
+    }
+  }
+  if (t.itl_comment && !p.itl_comment) work.itl_comment = t.itl_comment;
+  if (t.itl_name && !p.itl_name) work.itl_name = t.itl_name;
+  const body = { ...p, ...work, ...fromDb, ...links };
 
   try {
     const ctrl = new AbortController();

@@ -301,10 +301,12 @@ function decisionButtons(user: StaffUser, t: Ticket, s: TicketService | undefine
   const can = (r: Role) => user.role === r || user.role === 'ADMIN';
   if (t.status === 'ITL_WAIT' && can('ITL')) return [
     { label: 'อนุมัติ ส่ง IT MGR', data: pb({ a: 'dec', no, d: 'approve' }), display: `อนุมัติ ${no}`, color: '#2F7D5B' },
+    { label: 'อนุมัติ + ใส่ความเห็น', data: pb({ a: 'dec', no, d: 'approve', cm: '1' }), display: `อนุมัติ ${no} พร้อมความเห็น`, style: 'secondary' },
     { label: 'ตีกลับ ICO', data: pb({ a: 'dec', no, d: 'back_ico' }), display: `ตีกลับ ${no}`, color: '#C24A3E' },
   ];
   if (t.status === 'ITM_WAIT' && can('ITM')) return [
     { label: 'อนุมัติ', data: pb({ a: 'dec', no, d: 'approve' }), display: `อนุมัติ ${no}`, color: '#2F7D5B' },
+    { label: 'อนุมัติ + ใส่ความเห็น', data: pb({ a: 'dec', no, d: 'approve', cm: '1' }), display: `อนุมัติ ${no} พร้อมความเห็น`, style: 'secondary' },
     ...(s?.work_owner === 'ITL' ? [] : [{ label: 'ตีกลับ ICO', data: pb({ a: 'dec', no, d: 'back_ico' }), display: `ตีกลับ ICO ${no}`, color: '#C24A3E' }]),
     { label: 'ตีกลับ ITL', data: pb({ a: 'dec', no, d: 'back_itl' }), display: `ตีกลับ ITL ${no}`, color: '#C26A2E' },
     { label: 'ยกเลิกงาน', data: pb({ a: 'dec', no, d: 'cancel' }), display: `ยกเลิก ${no}`, style: 'link' },
@@ -686,8 +688,12 @@ async function run(d: BotDeps, user: StaffUser, it: BotIntent, lineUserId: strin
   }
 }
 
-const askReason = (no: string, dec: NonNullable<BotIntent['decision']>) =>
-  text(`พิมพ์เหตุผลที่จะ${DECISION_TH[dec]} ${no} ได้เลยครับ (ภายใน 10 นาที)`, [{ label: 'ยกเลิก', data: pb({ a: 'no' }), display: 'ยกเลิก' }]);
+const askReason = (no: string, dec: NonNullable<BotIntent['decision']>) => dec === 'approve'
+  ? text(`พิมพ์ความเห็นประกอบการอนุมัติ ${no} ได้เลยครับ (ภายใน 10 นาที)\nความเห็นจะแสดงในใบงานและการ์ดของผู้อนุมัติคนถัดไป`, [
+    { label: 'อนุมัติเลย ไม่ใส่ความเห็น', data: pb({ a: 'dec', no, d: 'approve' }), display: `อนุมัติ ${no}` },
+    { label: 'ยกเลิก', data: pb({ a: 'no' }), display: 'ยกเลิก' },
+  ])
+  : text(`พิมพ์เหตุผลที่จะ${DECISION_TH[dec]} ${no} ได้เลยครับ (ภายใน 10 นาที)`, [{ label: 'ยกเลิก', data: pb({ a: 'no' }), display: 'ยกเลิก' }]);
 
 const fail = (e: unknown) => {
   if (!(e instanceof W.WorkflowError)) console.error('[bot]', e);
@@ -861,7 +867,8 @@ export async function handleEvent(d: BotDeps, ev: LineEvent): Promise<BotReply> 
       if (a === 'dec') {
         const dec = p.get('d') as BotIntent['decision'];
         if (!dec || !(dec in DECISION_TH)) return out([text('ข้อมูลปุ่มไม่ถูกต้อง')]);
-        if (dec === 'approve') {
+        if (dec === 'approve' && p.get('cm') !== '1') {
+          await d.store.clearPending(lineUserId);
           const r = await decide(d, user, no, 'approve');
           return out([text(r, [{ label: 'งานของฉัน', text: 'งานของฉัน' }])]);
         }

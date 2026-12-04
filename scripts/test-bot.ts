@@ -153,6 +153,18 @@ async function main() {
     ok(txt(r).includes('รอ IT Manager อนุมัติ') && !txt(r).includes('🤖'), 'AI อธิบายล่ม → ยังตอบรายการได้');
   }
 
+  // อนุมัติพร้อมความเห็น
+  {
+    const j2 = (await repo.snapshot()).tickets.find((t) => t.status === 'ITL_WAIT');
+    if (j2) {
+      r = await handleEvent(d, post(U('2'), `a=dec&no=${j2.ticket_no}&d=approve&cm=1`));
+      ok(txt(r).includes('ความเห็นประกอบการอนุมัติ'), 'อนุมัติ+ความเห็น → ถามความเห็น');
+      r = await handleEvent(d, msg(U('2'), 'ตรวจแล้ว ราคาเหมาะสม'));
+      const a2 = await repo.getTicket(j2.ticket_no);
+      ok(a2?.status === 'ITM_WAIT' && a2?.itl_comment === 'ตรวจแล้ว ราคาเหมาะสม', 'อนุมัติพร้อมความเห็นสำเร็จ');
+    } else fails.push('ไม่มีงาน ITL_WAIT เหลือให้ทดสอบความเห็น');
+  }
+
   // intent แปลกๆ ไม่พัง
   r = await handleIntent(d, U('1'), 'r', { action: 'drop_table' });
   ok(txt(r).includes('ไม่เข้าใจ'), 'intent ไม่รู้จัก → ตอบสุภาพ');
