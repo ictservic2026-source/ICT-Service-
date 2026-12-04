@@ -12,6 +12,7 @@ import * as W from '@/lib/workflow/machine';
 import type { Repository, Snapshot } from '@/lib/services/repository';
 import type { TicketActions } from '@/lib/services/ticketActions';
 import { card, clip, pb, row, text, type Btn, type LineMessage, type QuickItem } from './line';
+import type { BotAI } from './gemini';
 
 /* ─────────────────────────── types ─────────────────────────── */
 export interface StaffUser { id: string; display_name: string; role: Role; signature_url: string | null }
@@ -36,11 +37,13 @@ export interface BotDeps {
   actions: TicketActions;
   baseUrl: string;
   now?: () => Date;
+  /** Gemini ฝั่งเซิร์ฟเวอร์ (มี = แปลคำถาม + อ่านข้อมูลจริงแล้วอธิบาย · ไม่มี = ส่งให้ n8n แปลคำถามอย่างเดียว) */
+  ai?: BotAI | null;
 }
 
 /** สิ่งที่ Gemini ตีความได้จากข้อความอิสระ */
 export interface BotIntent {
-  action: 'my_work' | 'ticket' | 'summary' | 'decide' | 'set_status' | 'status_menu' | 'help' | 'answer' | 'find' | 'stats';
+  action: 'my_work' | 'ticket' | 'summary' | 'decide' | 'set_status' | 'status_menu' | 'help' | 'answer' | 'find' | 'stats' | 'analyze';
   /** find: กลุ่มงาน */
   group?: FindGroup | null;
   /** find: คำค้น (แผนก / ผู้แจ้ง / รหัสทรัพย์สิน / ประเภทงาน / คำในอาการ) */
@@ -531,7 +534,7 @@ function statsMessage(c: Ctx, dim: StatDim, range: keyof typeof RANGE_LABEL, que
 export const INTENT_SCHEMA = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: ['my_work', 'ticket', 'summary', 'decide', 'set_status', 'status_menu', 'help', 'answer', 'find', 'stats'] },
+    action: { type: 'string', enum: ['my_work', 'ticket', 'summary', 'decide', 'set_status', 'status_menu', 'help', 'answer', 'find', 'stats', 'analyze'] },
     month: { type: 'string', nullable: true },
     dimension: { type: 'string', enum: ['department', 'category', 'requester', 'asset', 'staff', 'location'], nullable: true },
     range: { type: 'string', enum: ['today', 'week', 'month', 'year', 'all'], nullable: true },
@@ -570,6 +573,9 @@ function aiPrompt(user: StaffUser, ws: WorkStatusMaster[], now: Date): string {
     '- decide: สั่งอนุมัติ/ตีกลับ/ยกเลิกงาน (ต้องมี ticket_no และ decision; ตีกลับ/ยกเลิก ใส่เหตุผลใน note ถ้ามี)',
     '- set_status: สั่งอัปเดตสถานะหน้างาน (ต้องมี ticket_no และ status_code จากรายการด้านล่าง; รายละเอียดเพิ่มเติม เช่น เลข PR ใส่ note)',
     '- status_menu: อยากอัปเดตสถานะแต่ไม่ระบุว่าเป็นสถานะอะไร (ต้องมี ticket_no)',
+    '- analyze: คำถามที่ต้องอ่านและวิเคราะห์ข้อมูลงาน เช่น "ทำไม…", แนวโน้ม, ปัญหาที่เจอบ่อยและสาเหตุ, เปรียบเทียบเดือน, ควรปรับปรุงอะไร,',
+    '    อธิบาย/เล่าเรื่องงานหลายเคส, หาเคสที่คล้ายกัน, คำแนะนำจากประวัติงาน (ใส่ month/range/query ถ้าระบุช่วงหรือหัวข้อ)',
+    '    ถ้าคำถามระบุเลขงานเดียว ให้ใช้ ticket · ถามจำนวน/รายการตรงๆ ใช้ find/stats/summary',
     '- help: ถามวิธีใช้งาน',
     '- answer: ทักทาย/ขอบคุณ/คำถามทั่วไปที่ไม่ต้องใช้ข้อมูลงาน → ตอบสั้นๆ สุภาพ ภาษาไทย ใน answer (ไม่เกิน 2 ประโยค ห้ามเดาข้อมูลงาน)',
     'month: ถ้าถามถึงเดือนใดเดือนหนึ่ง ใส่ "YYYY-MM" เป็นปี ค.ศ. เช่น "เดือน 10" / "ตุลา" / "ต.ค. 69" → ปีนี้หรือปีที่ผ่านมาล่าสุด เช่น "2026-10"',
@@ -654,6 +660,12 @@ async function run(d: BotDeps, user: StaffUser, it: BotIntent, lineUserId: strin
       await d.store.setPending(lineUserId, { kind: 'confirm', payload });
       return [confirmCard(no, payload, c.ws)];
     }
+    case 'analyze': {
+      // ไม่มี Gemini ฝั่งเซิร์ฟเวอร์ → สรุปตัวเลขแทน
+      const c = await loadCtx(d);
+      const mr = monthRange(it.month);
+      return [mr ? summaryMonthMessage(c, mr) : summaryMessage(user, c, 'month')];
+    }
     case 'stats':
     case 'find': {
       const c = await loadCtx(d);
@@ -682,6 +694,102 @@ const fail = (e: unknown) => {
   const m = e instanceof W.WorkflowError ? e.message : 'ทำรายการไม่สำเร็จ กรุณาลองใหม่ หรือทำในเว็บ';
   return text(`⚠️ ${m}`, [{ label: 'งานของฉัน', text: 'งานของฉัน' }]);
 };
+
+/* ─────────────────────────── Gemini อ่านข้อมูลจริงแล้วอธิบาย ─────────────────────────── */
+const EXPLAIN_SYSTEM = [
+  'คุณคือผู้ช่วยของทีม ICT (แผนกไอที) ของบริษัท NISSEI ตอบเจ้าหน้าที่ทางแชต LINE',
+  'กติกา:',
+  '- ใช้เฉพาะข้อมูลในส่วน "ข้อมูล" ที่ระบบดึงมาจากฐานข้อมูล ห้ามแต่งตัวเลข ชื่อ วันที่ หรือเลขงานที่ไม่มีในข้อมูล',
+  '- ถ้าข้อมูลไม่พอตอบ ให้บอกตรงๆ ว่าข้อมูลไม่พอ และบอกว่าควรดูอะไรเพิ่ม',
+  '- ตอบภาษาไทย สุภาพ กระชับ ไม่เกิน 12 บรรทัด เริ่มด้วยคำตอบหลักก่อน แล้วค่อยรายละเอียด/ข้อสังเกต',
+  '- อ้างเลขงาน (ICT-YYMM-N) เมื่อพูดถึงเคส · ตัวเงินใช้ ฿ · วันที่แบบไทย',
+  '- ห้ามใช้ markdown (ไม่มี **, #, ตาราง) เพราะแสดงใน LINE — ใช้ • ขึ้นต้นรายการได้',
+  '- ถ้าเห็นประเด็นที่ควรระวัง (งานค้างนาน เลยกำหนด ค่าใช้จ่ายสูง เสียซ้ำเครื่องเดิม) ชี้ให้เห็นสั้นๆ',
+].join('\n');
+
+/** ข้อมูลงานแบบย่อ 1 บรรทัดต่องาน สำหรับให้ Gemini วิเคราะห์ */
+function datasetContext(c: Ctx, it: BotIntent): string {
+  const s = (t: Ticket) => c.svc.get(t.ticket_no);
+  const mr = monthRange(it.month);
+  const since = mr ? mr.since : rangeStart(c.now, (it.range && it.range in RANGE_LABEL ? it.range : 'year') as keyof typeof RANGE_LABEL);
+  const until = mr ? mr.until : '9999';
+  const q = (it.query ?? '').trim().toLowerCase();
+  const surveyOf = new Map(c.snap.surveys.map((x) => [x.ticket_no, x.score_total]));
+  const rows = c.snap.tickets
+    .filter((t) => t.request_date >= since && t.request_date < until)
+    .filter((t) => !q || [t.department, t.requester_name, t.issue_detail, t.asset_id, s(t)?.asset_id, s(t)?.job_category, s(t)?.action_detail, s(t)?.staff_name, t.location]
+      .some((v) => String(v ?? '').toLowerCase().includes(q)))
+    .sort((a, b) => b.request_date.localeCompare(a.request_date));
+  const shown = rows.slice(0, 250);
+  const lines = shown.map((t) => {
+    const sv = s(t); const w = wsOf(c, sv?.work_status);
+    return [
+      t.ticket_no, t.request_date.slice(0, 10), t.department, t.requester_name, sv?.job_category || t.job_category || '-',
+      STATUS_META[t.status]?.short ?? t.status, w ? `${w.name_th}${sv?.work_status_note ? ':' + clip(sv.work_status_note, 40) : ''}` : '-',
+      sv?.repair_cost ? `฿${sv.repair_cost}` : '-', (sv?.asset_id || t.asset_id || '-'),
+      `อาการ:${clip(t.issue_detail, 80)}`, `แก้ไข:${clip(sv?.action_detail || sv?.close_summary, 80)}`,
+      sv?.staff_name ? `ผู้ทำ:${sv.staff_name}` : '', t.required_date ? `ต้องการ:${t.required_date}` : '',
+      surveyOf.get(t.ticket_no) != null ? `ประเมิน:${surveyOf.get(t.ticket_no)}` : '',
+      STATUS_META[t.status]?.pending ? `ค้างมา:${waitLabel(stageStart(t), c.now)}` : '',
+    ].filter(Boolean).join(' | ');
+  });
+  const th = new Date(c.now.getTime() + 7 * 36e5);
+  return [
+    `วันนี้: ${th.toISOString().slice(0, 10)} · ช่วงข้อมูล: ${mr ? `เดือน${mr.label}` : RANGE_LABEL[(it.range && it.range in RANGE_LABEL ? it.range : 'year') as keyof typeof RANGE_LABEL]}${q ? ` · กรองคำ "${it.query}"` : ''}`,
+    `จำนวนงาน: ${rows.length}${rows.length > shown.length ? ` (แสดงล่าสุด ${shown.length})` : ''}`,
+    'คอลัมน์: เลขงาน | วันที่แจ้ง | แผนก | ผู้แจ้ง | ประเภท | สถานะ | สถานะหน้างาน | ค่าใช้จ่าย | รหัสทรัพย์สิน | อาการ | การแก้ไข | …',
+    ...lines,
+  ].join('\n');
+}
+
+/** รายละเอียดเต็มของงานเดียว (รวมประวัติการทำงาน) */
+function ticketContext(c: Ctx, no: string): string {
+  const t = c.snap.tickets.find((x) => x.ticket_no === no);
+  if (!t) return `ไม่พบงาน ${no}`;
+  const sv = c.svc.get(no); const w = wsOf(c, sv?.work_status);
+  const logs = c.snap.logs.filter((l) => l.ticket_no === no).sort((a, b) => a.created_at.localeCompare(b.created_at)).slice(-15)
+    .map((l) => `${l.created_at.slice(0, 16).replace('T', ' ')} ${l.action_by ?? ''} [${l.step_name}/${l.status}] ${clip(l.comment, 140)}`);
+  return [
+    `เลขงาน ${no} · สถานะ ${STATUS_META[t.status]?.label ?? t.status} · รอมาแล้ว ${waitLabel(stageStart(t), c.now)}`,
+    `ผู้แจ้ง ${t.requester_name} (${t.department}) · สถานที่ ${t.location} · แจ้ง ${t.request_date.slice(0, 10)} · ต้องการ ${t.required_date ?? '-'}`,
+    `อาการ: ${t.issue_detail}`,
+    sv ? `ผู้ทำ ${sv.staff_name ?? '-'} · ประเภท ${sv.job_category ?? '-'} · ความเร่งด่วน ${sv.priority ?? '-'} · ทรัพย์สิน ${sv.asset_id ?? t.asset_id ?? '-'}` : 'ยังไม่มีการบันทึกงาน',
+    sv?.inspection_detail ? `ตรวจพบ: ${sv.inspection_detail}` : '', sv?.action_detail ? `การแก้ไข: ${sv.action_detail}` : '',
+    sv?.spare_parts_detail ? `อะไหล่: ${sv.spare_parts_detail}` : '', sv?.repair_cost ? `ค่าใช้จ่าย ฿${sv.repair_cost}` : '',
+    w ? `สถานะหน้างาน: ${w.name_th}${sv?.work_status_note ? ' — ' + sv.work_status_note : ''}` : '',
+    t.itl_comment ? `ความเห็น ITL: ${t.itl_comment}` : '', t.itm_comment ? `ความเห็น IT Manager: ${t.itm_comment}` : '',
+    logs.length ? `ประวัติ:\n${logs.join('\n')}` : '',
+  ].filter(Boolean).join('\n');
+}
+
+const msgText = (m: LineMessage) => (typeof m.text === 'string' ? m.text : typeof m.altText === 'string' ? m.altText : '');
+
+/** แปลคำถาม → ดึงข้อมูลจริง → ให้ Gemini อธิบาย (ถ้าเรียก Gemini ไม่ได้ ตอบด้วยข้อมูลอย่างเดียว) */
+async function answerWithAI(d: BotDeps, user: StaffUser, question: string, lineUserId: string): Promise<LineMessage[]> {
+  const ai = d.ai!;
+  const c = await loadCtx(d);
+  let it: BotIntent;
+  try { it = (await ai.json(aiPrompt(user, c.ws, c.now), question, INTENT_SCHEMA)) as BotIntent; }
+  catch (e) { console.error('[bot] Gemini แปลคำถามไม่สำเร็จ', e); return [text('ขออภัยครับ ตอนนี้ตีความข้อความไม่ได้ ลองพิมพ์ "งานของฉัน" หรือ "ช่วยเหลือ"', [{ label: 'งานของฉัน', text: 'งานของฉัน' }])]; }
+  // เปลี่ยนข้อมูล / เมนู / ทักทาย → ทำตามปกติ (มีการ์ดยืนยันอยู่แล้ว ไม่ต้องให้ AI อธิบาย)
+  if (['decide', 'set_status', 'status_menu', 'help', 'answer'].includes(it.action)) return run(d, user, it, lineUserId);
+
+  const msgs = it.action === 'analyze' ? [] : await run(d, user, it, lineUserId);
+  const no = normTicketNo(it.ticket_no);
+  const context = it.action === 'analyze' ? datasetContext(c, it)
+    : it.action === 'ticket' && no ? ticketContext(c, no)
+      : msgs.map(msgText).filter(Boolean).join('\n\n');
+  let explain = '';
+  try {
+    explain = await ai.write(EXPLAIN_SYSTEM, [
+      `ผู้ถาม: ${user.display_name} (${ROLE_LABEL[user.role]})`, `คำถาม: ${question}`, '', 'ข้อมูล:', context,
+    ].join('\n'));
+  } catch (e) { console.error('[bot] Gemini อธิบายไม่สำเร็จ', e); }
+  if (!explain) return msgs.length ? msgs : [text('ขออภัยครับ ตอนนี้วิเคราะห์ข้อมูลไม่ได้ ลองใหม่อีกครั้ง')];
+  const q: QuickItem[] = [{ label: 'งานของฉัน', text: 'งานของฉัน' }];
+  // คำอธิบายก่อน ตามด้วยรายการ/การ์ดเดิม (มีปุ่มกดดูเคส) — LINE ตอบได้ไม่เกิน 5 ข้อความ
+  return [text(`🤖 ${explain}`, msgs.length ? undefined : q), ...msgs].slice(0, 5);
+}
 
 /** event เดียวจาก LINE webhook → คำตอบ (หรือขอให้ n8n ส่งไป Gemini) */
 export async function handleEvent(d: BotDeps, ev: LineEvent): Promise<BotReply> {
@@ -772,7 +880,8 @@ export async function handleEvent(d: BotDeps, ev: LineEvent): Promise<BotReply> 
     // พิมพ์แค่เลขงาน → ดูรายละเอียด
     if (/^(ict)?[\s-]*\d{4}\s*-\s*\d{1,5}$/i.test(msg)) return out(await run(d, user, { action: 'ticket', ticket_no: msg }, lineUserId));
 
-    // อย่างอื่น → ให้ Gemini ตีความ
+    // อย่างอื่น → Gemini: มีคีย์ฝั่งเซิร์ฟเวอร์ = แปล + อ่านข้อมูลแล้วอธิบาย · ไม่มี = ส่งให้ n8n แปลคำสั่ง
+    if (d.ai) return out(await answerWithAI(d, user, msg.slice(0, 1000), lineUserId));
     const c = await loadCtx(d);
     return { reply_token, messages: [], line_user_id: lineUserId, needs_ai: true, ai: { system: aiPrompt(user, c.ws, c.now), text: msg.slice(0, 1000), schema: INTENT_SCHEMA } };
   } catch (e) {

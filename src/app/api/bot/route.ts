@@ -9,6 +9,7 @@
  *
  * Environment (Vercel → Settings → Environment Variables):
  *  SUPABASE_SERVICE_ROLE_KEY, BOT_API_SECRET, APP_BASE_URL (เช่น https://ict-service.vercel.app)
+ *  GEMINI_API_KEY (+ GEMINI_MODEL) — ให้บอตอ่านข้อมูลจริงแล้วอธิบาย/วิเคราะห์
  */
 import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
@@ -18,9 +19,12 @@ import { TicketActions } from '@/lib/services/ticketActions';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
 import { dailyDigest, handleEvent, handleIntent, type BotDeps, type LineEvent } from '@/lib/bot/core';
 import { SupabaseBotStore } from '@/lib/bot/store';
+import { geminiFromEnv } from '@/lib/bot/gemini';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+/** Gemini 2 รอบ (แปลคำถาม + อธิบาย) + ดึงข้อมูล — เผื่อเวลาไว้ */
+export const maxDuration = 30;
 
 function authorized(req: Request): boolean {
   const want = process.env.BOT_API_SECRET ?? '';
@@ -39,7 +43,7 @@ function deps(req: Request): { d: BotDeps; store: SupabaseBotStore } {
   const base = baseUrl(req);
   const repo = new SupabaseRepository(sb);
   const store = new SupabaseBotStore(sb);
-  return { d: { store, repo, actions: new TicketActions(repo, getAutomation(), () => base), baseUrl: base }, store };
+  return { d: { store, repo, actions: new TicketActions(repo, getAutomation(), () => base), baseUrl: base, ai: geminiFromEnv() }, store };
 }
 
 export async function POST(req: Request) {

@@ -134,6 +134,25 @@ async function main() {
   r = await handleIntent(d, U('1'), 'r', { action: 'stats', dimension: 'category', month: '2026-11' });
   ok(txt(r).includes('ประเภทงาน · เดือนพฤศจิกายน'), 'stats ตามเดือน');
 
+  // Gemini ฝั่งเซิร์ฟเวอร์: แปลคำถาม → ดึงข้อมูลจริง → อธิบาย
+  {
+    let seen = '';
+    const fake = {
+      async json(_s: string, q: string) { return q.includes('ทำไม') ? { action: 'analyze', range: 'all' } : q.includes('2611') ? { action: 'ticket', ticket_no: '2611-21' } : { action: 'find', group: 'itm' }; },
+      async write(_s: string, t: string) { seen = t; return 'สรุปจากข้อมูลจริง'; },
+    };
+    const dAI = { ...d, ai: fake };
+    r = await handleEvent(dAI, msg(U('1'), 'ทำไมเดือนนี้งานเยอะ'));
+    ok(txt(r).startsWith('🤖 สรุปจากข้อมูลจริง') && seen.includes('จำนวนงาน:') && /ICT-\d{4}-\d+ \| /.test(seen), 'analyze ส่งข้อมูลงานจริงให้ AI อธิบาย');
+    r = await handleEvent(dAI, msg(U('1'), 'เล่าเคส 2611-21 หน่อย'));
+    ok(seen.includes('เลขงาน ICT-2611-21') && seen.includes('อาการ:') && r.messages.length === 2, 'ticket: AI อธิบาย + การ์ดเคส');
+    r = await handleEvent(dAI, msg(U('1'), 'รออนุมัติมีอะไรบ้าง'));
+    ok(seen.includes('รอ IT Manager อนุมัติ') && r.messages.length === 2, 'find: AI อธิบาย + รายการเดิม');
+    const broken = { ...d, ai: { async json() { return { action: 'find', group: 'itm' }; }, async write(): Promise<string> { throw new Error('down'); } } };
+    r = await handleEvent(broken, msg(U('1'), 'รออนุมัติมีอะไรบ้าง'));
+    ok(txt(r).includes('รอ IT Manager อนุมัติ') && !txt(r).includes('🤖'), 'AI อธิบายล่ม → ยังตอบรายการได้');
+  }
+
   // intent แปลกๆ ไม่พัง
   r = await handleIntent(d, U('1'), 'r', { action: 'drop_table' });
   ok(txt(r).includes('ไม่เข้าใจ'), 'intent ไม่รู้จัก → ตอบสุภาพ');
