@@ -241,40 +241,55 @@ Deno.serve(async (req) => {
     // ===============================================================
     // 4) Function ช่วยจัดข้อความ
     // ===============================================================
-    const wrapTextTH = (
-      text: string,
-      font: any,
-      size: number,
-      maxWidth: number,
-    ): string[] => {
-      const chars = Array.from(String(text));
+    // ตัดบรรทัดตาม "คำ" (ไทย/อังกฤษ) ด้วย Intl.Segmenter — ไม่ตัดกลางคำ เช่น "Comp act" / "4 9 GB"
+    // คำที่ยาวเกินความกว้างกล่องค่อยตัดตามตัวอักษร (ไม่แยกสระ/วรรณยุกต์ออกจากพยัญชนะ)
+    const wordSeg = new Intl.Segmenter("th", { granularity: "word" });
+    const graphSeg = new Intl.Segmenter("th", { granularity: "grapheme" });
+    // แยกคำ แล้วติดวงเล็บ/เครื่องหมายเข้ากับคำข้างเคียง — ไม่ให้ "(" ค้างท้ายบรรทัด หรือ ")" ขึ้นต้นบรรทัด
+    const OPEN_P = /^[(\[{“"'‘]+$/;
+    const wordTokens = (para: string): string[] => {
+      const out: string[] = [];
+      let pending = "";
+      for (const sg of wordSeg.segment(para)) {
+        const seg = sg.segment;
+        if (/^\s+$/.test(seg)) { if (pending) { out.push(pending); pending = ""; } out.push(seg); continue; }
+        if (OPEN_P.test(seg) || (pending && !sg.isWordLike)) { pending += seg; continue; }
+        if (!sg.isWordLike && out.length && !/\s$/.test(out[out.length - 1]) && !pending) { out[out.length - 1] += seg; continue; }
+        out.push(pending + seg); pending = "";
+      }
+      if (pending) out.push(pending);
+      return out;
+    };
+
+    // ตัดบรรทัดแบบไหลต่อเนื่อง: บรรทัดที่ i กว้างได้ widthOf(i) — รองรับแถวที่สั้นกว่าเพราะมีหัวข้อพิมพ์อยู่ต้นแถว
+    const flowLines = (text: string, font: any, size: number, widthOf: (i: number) => number): string[] => {
+      const W = (t: string) => font.widthOfTextAtSize(t, size);
       const lines: string[] = [];
-      let current = "";
-
-      for (const ch of chars) {
-        if (ch === "\n") {
-          lines.push(current);
-          current = "";
-          continue;
+      let cur = "";
+      const push = () => { lines.push(cur.trimEnd()); cur = ""; };
+      String(text).replace(/\r/g, "").split("\n").forEach((para, pi) => {
+        if (pi > 0) push();
+        for (const segment of wordTokens(para)) {
+          if (W(cur + segment) <= widthOf(lines.length)) { cur += segment; continue; }
+          if (cur.trim() !== "") push();
+          const word = segment.replace(/^\s+/, "");
+          if (W(word) <= widthOf(lines.length)) { cur = word; continue; }
+          // คำเดียวยาวเกินบรรทัด → ตัดทีละตัวอักษร (ไม่แยกสระ/วรรณยุกต์ออกจากพยัญชนะ)
+          for (const { segment: g } of graphSeg.segment(word)) {
+            if (W(cur + g) > widthOf(lines.length) && cur !== "") push();
+            cur += g;
+          }
         }
-
-        const test = current + ch;
-        const width = font.widthOfTextAtSize(test, size);
-
-        if (width > maxWidth && current !== "") {
-          lines.push(current);
-          current = ch;
-        } else {
-          current = test;
-        }
-      }
-
-      if (current) {
-        lines.push(current);
-      }
-
+      });
+      if (cur.trim() !== "") push();
+      while (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
       return lines.length ? lines : [""];
     };
+    const wrapTextTH = (text: string, font: any, size: number, maxWidth: number): string[] =>
+      flowLines(text, font, size, () => maxWidth);
+
+    // ข้อความที่ยาวเกินกล่องในใบงาน → พิมพ์ฉบับเต็มต่อในหน้า "รายละเอียดเพิ่มเติม" (ไม่ตัดทิ้ง)
+    const overflow: { label: string; text: string }[] = [];
 
     const BANGKOK_TZ = "Asia/Bangkok";
 
@@ -347,6 +362,8 @@ Deno.serve(async (req) => {
         align?: "left" | "center" | "right";
         valign?: "top" | "center";
         padding?: number;
+        /** ชื่อช่อง — ถ้าใส่ ข้อความที่ไม่พอกล่องจะไปพิมพ์ฉบับเต็มในหน้าถัดไป */
+        label?: string;
       } = {},
     ) => {
       if (text === null || text === undefined || text === "") {
@@ -361,6 +378,7 @@ Deno.serve(async (req) => {
         align = "center",
         valign = "center",
         padding = 3,
+        label,
       } = opts;
 
       const font = isBold ? fontBold : fontNormal;
@@ -394,11 +412,13 @@ Deno.serve(async (req) => {
 
       if (lines.length > maxLines) {
         lines = lines.slice(0, maxLines);
-
-        const last = lines[maxLines - 1] ?? "";
-
-        lines[maxLines - 1] =
-          last.slice(0, Math.max(0, last.length - 1)) + "…";
+        if (label) {
+          overflow.push({ label, text: String(text) });
+          lines[maxLines - 1] = "(ฉบับเต็มดูหน้าถัดไป)";
+        } else {
+          const last = lines[maxLines - 1] ?? "";
+          lines[maxLines - 1] = last.slice(0, Math.max(0, last.length - 1)) + "…";
+        }
       }
 
       const blockHeight = lines.length * lineHeight;
@@ -436,6 +456,81 @@ Deno.serve(async (req) => {
           color: rgb(0, 0, 0),
         });
       });
+    };
+
+    // ===============================================================
+    // 4.1) ช่องข้อความยาวที่มีเส้นบรรทัดในแบบฟอร์ม → วางตัวหนังสือบนเส้นพอดี
+    //   ระยะเส้นในแบบฟอร์ม FM-IC-001 Rev.9 = 21.7 pt (วัดจากไฟล์ต้นฉบับ)
+    //   1) ปกติ: บรรทัดละแถว ตัวใหญ่สุดที่พอ 14 → 11 pt
+    //   2) ข้อความยาว: ตัว 10 pt · แถวบน ๆ 2 บรรทัด แถวที่เหลือ 1 บรรทัด (เต็มถึงแถวล่างสุด ไม่ทับเส้น)
+    //   3) ยังไม่พอ: แบบ 1) แล้วพิมพ์ฉบับเต็มในหน้า "รายละเอียดเพิ่มเติม" — ไม่ย่อจนอ่านไม่ออก ไม่ตัดทิ้ง
+    // ===============================================================
+    type Row = { x0: number; x1: number; bottom: number };
+    const ROW_H = 21.7;
+    const drawInRows = (text: any, rows: Row[], label: string) => {
+      if (text === null || text === undefined || String(text).trim() === "") return;
+      const t = String(text).trim();
+      const R = rows.length;
+      type Slot = { x: number; y: number; w: number };
+      const put = (slots: Slot[], lines: string[], size: number) =>
+        lines.forEach((ln, i) => page.drawText(ln, { x: slots[i].x, y: slots[i].y, size, font: fontBold, color: rgb(0, 0, 0) }));
+      const fit = (slots: Slot[], size: number) => flowLines(t, fontBold, size, (i) => slots[Math.min(i, slots.length - 1)].w);
+      const one: Slot[] = rows.map((r) => ({ x: r.x0, y: r.bottom + 5.5, w: r.x1 - r.x0 }));
+      // 1) บรรทัดละแถว — ตัวใหญ่สุดที่พอ (14 → 11 pt)
+      for (let size = 14; size >= 11; size -= 0.5) {
+        const lines = fit(one, size);
+        if (lines.length <= R) return put(one, lines, size);
+      }
+      // 2) ตัว 10 pt: แถวบน ๆ วาง 2 บรรทัด แถวที่เหลือ 1 บรรทัด → เต็มลงถึงแถวล่างสุด ทุกบรรทัดอยู่ในกรอบแถว
+      const slotsFor = (n: number): Slot[] => {
+        const dbl = Math.max(0, n - R);
+        return rows.flatMap((r, k) => k < dbl
+          ? [{ x: r.x0, y: r.bottom + 14.0, w: r.x1 - r.x0 }, { x: r.x0, y: r.bottom + 3.8, w: r.x1 - r.x0 }]
+          : [{ x: r.x0, y: r.bottom + 7.2, w: r.x1 - r.x0 }]);
+      };
+      let n = R + 1;
+      for (let k = 0; k < 3; k++) {
+        const len = fit(slotsFor(n), 10).length;
+        if (len === n || len > 2 * R) { n = len; break; }
+        n = len;
+      }
+      if (n <= 2 * R) {
+        const slots = slotsFor(n);
+        const lines = fit(slots, 10);
+        if (lines.length <= slots.length) return put(slots, lines, 10);
+      }
+      // 3) ยาวเกินช่อง → ตัว 14 pt เต็มช่อง + พิมพ์ฉบับเต็มในหน้าถัดไป
+      const lines = fit(one, 14).slice(0, R);
+      lines[R - 1] = "(ฉบับเต็มดูหน้าถัดไป)";
+      put(one, lines, 14);
+      overflow.push({ label, text: t });
+    };
+
+    // ช่องปัญหาของผู้แจ้งมีเลข 1. 2. 3. พิมพ์ไว้ทุก 2 แถว → ถ้าผู้แจ้งพิมพ์มาเป็นข้อ ๆ (2–3 ข้อ)
+    // วางข้อที่ k ตรงแถวเลข k (ใช้ได้ 2 แถว) และตัดเลขที่ผู้แจ้งพิมพ์ซ้ำออก · ไม่เข้าเงื่อนไข → ไหลต่อเนื่องตามปกติ
+    const drawNumbered = (text: any, rows: Row[], label: string) => {
+      const paras = String(text ?? "").replace(/\r/g, "").split(/\n+/).map((x) => x.trim()).filter(Boolean)
+        .map((x) => x.replace(/^\(?\d{1,2}\s*[.)]\s*/, ""));
+      if (paras.length >= 2 && paras.length <= 3) {
+        for (const [size, perRow] of [[14, 1], [10, 2]] as const) {
+          const placed: { t: string; x: number; y: number }[] = [];
+          const ok = paras.every((para, k) => {
+            const rr = rows.slice(k * 2, k * 2 + 2);
+            const slots = rr.flatMap((r) => perRow === 1
+              ? [{ x: r.x0, y: r.bottom + 5.5, w: r.x1 - r.x0 }]
+              : [{ x: r.x0, y: r.bottom + 14.0, w: r.x1 - r.x0 }, { x: r.x0, y: r.bottom + 3.8, w: r.x1 - r.x0 }]);
+            const lines = flowLines(para, fontBold, size, (i) => slots[Math.min(i, slots.length - 1)].w);
+            if (lines.length > slots.length) return false;
+            lines.forEach((t, i) => placed.push({ t, x: slots[i].x, y: slots[i].y }));
+            return true;
+          });
+          if (ok) {
+            placed.forEach((p) => page.drawText(p.t, { x: p.x, y: p.y, size, font: fontBold, color: rgb(0, 0, 0) }));
+            return;
+          }
+        }
+      }
+      drawInRows(text, rows, label);
     };
 
     // ===============================================================
@@ -764,34 +859,35 @@ Deno.serve(async (req) => {
       { isBold: true, align: "center" },
     );
 
-    drawInBox(
+    drawNumbered(
       data.issue_detail,
-      { x: 33, y: 484, width: 268, height: 151 },
-      { isBold: true, align: "left", valign: "top" },
+      [613.0, 591.3, 569.5, 547.8, 526.1, 504.4, 482.7].map((b) => ({ x0: 35, x1: 298, bottom: b })),
+      "ปัญหาการใช้งาน / ความต้องการ",
     );
 
-    drawInBox(
+    drawInRows(
       data.inspection_detail,
-      { x: 304, y: 612, width: 271, height: 67 },
-      { isBold: true, align: "left", valign: "top" },
+      [{ x0: 371, x1: 572, bottom: 678.2 }, ...[656.4, 634.7, 613.0].map((b) => ({ x0: 307, x1: 572, bottom: b }))],
+      "ตรวจสอบแล้วพบว่า",
     );
 
-    drawInBox(
+    drawInRows(
       data.action_detail,
-      { x: 304, y: 505, width: 124, height: 84 },
-      { isBold: true, align: "left", valign: "top" },
+      [569.5, 547.8, 526.1, 504.4].map((b) => ({ x0: 307, x1: 427, bottom: b })),
+      "การให้บริการ หรือการแก้ไขปัญหา",
     );
 
-    drawInBox(
+    drawInRows(
       data.recommendations,
-      { x: 305, y: 208, width: 271, height: 65 },
-      { isBold: true, align: "left", valign: "top" },
+      [{ x0: 350, x1: 572, bottom: 273.4 }, ...[251.7, 230.0, 208.3].map((b) => ({ x0: 307, x1: 572, bottom: b }))],
+      "ข้อเสนอแนะ",
     );
 
-    drawInBox(
-      data.spare_parts_detail,
-      { x: 304, y: 295, width: 271, height: 43 },
-      { isBold: true, align: "left", valign: "top" },
+    // D = บันทึกการแก้ปัญหาเพิ่มเติม: หมายเหตุ/การแก้ไขเพิ่มเติม (additional_notes)
+    drawInRows(
+      data.additional_notes,
+      [{ x0: 398, x1: 572, bottom: 338.6 }, ...[316.9, 295.2].map((b) => ({ x0: 307, x1: 572, bottom: b }))],
+      "บันทึกการแก้ปัญหาเพิ่มเติม",
     );
 
     drawInBox(
@@ -1033,6 +1129,24 @@ Deno.serve(async (req) => {
     //     ⚠️ เพราะ URL จะเหมือนเดิมทุกครั้ง ฝั่งที่ fetch URL นี้ไปใช้
     //     ควรกัน cache เอง (เช่น ?v=timestamp หรือ cache: 'no-store')
     // ===============================================================
+    if (overflow.length) {
+      const A4W = 595.28, A4H = 841.89, M = 48, SZ = 14, LH = SZ * 1.35;
+      let p2 = pdfDoc.addPage([A4W, A4H]);
+      let y = A4H - M;
+      const line = (t: string, font: any, size: number) => {
+        if (y < M) { p2 = pdfDoc.addPage([A4W, A4H]); y = A4H - M; }
+        p2.drawText(t, { x: M, y, size, font, color: rgb(0, 0, 0) });
+        y -= size * 1.35;
+      };
+      line(`รายละเอียดเพิ่มเติม (ต่อจากใบงาน) · ${ticket_no}`, fontBold, 18);
+      y -= 6;
+      for (const o of overflow) {
+        line(o.label, fontBold, 15);
+        for (const l of wrapTextTH(o.text, fontNormal, SZ, A4W - M * 2)) line(l, fontNormal, SZ);
+        y -= LH / 2;
+      }
+    }
+
     const pdfBytes = await pdfDoc.save();
 
     // ชื่อไฟล์คงที่ตาม ticket_no เช่น tickets/ICT-2609-1.pdf
@@ -1123,4 +1237,4 @@ Deno.serve(async (req) => {
       },
     );
   }
-});
+});
