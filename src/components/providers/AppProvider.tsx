@@ -5,7 +5,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { getSupabase } from '@/lib/supabase/client';
-import type { Profile } from '@/types';
+import type { Profile, Role } from '@/types';
 import { getAutomation, type AutomationService } from '@/lib/automation';
 import { configProblem, dataSource, getActions, getAuth, getRepository, type DataSource } from '@/lib/services';
 import type { AuthService, Repository, Snapshot } from '@/lib/services/repository';
@@ -23,8 +23,14 @@ export interface Services {
 
 interface Ctx {
   services: Services | null;
+  /** ผู้ใช้ที่หน้าเว็บใช้แสดงผล — ถ้า ADMIN เลือก "ดูในมุมมอง" บทบาทจะเป็นบทบาทนั้น (สิทธิ์จริงในฐานข้อมูลยังเป็น ADMIN) */
   user: Profile | null | undefined; // undefined = กำลังตรวจสอบ session
+  /** บัญชีจริงที่ล็อกอิน (ไม่ถูกแทนด้วยมุมมอง) — ใช้ตรวจสิทธิ์หน้า Admin */
+  realUser: Profile | null | undefined;
   setUser: (u: Profile | null) => void;
+  /** ADMIN เท่านั้น: ดูหน้าเว็บในมุมมองบทบาทอื่น (null = มุมมอง Admin ปกติ) */
+  viewAs: Role | null;
+  setViewAs: (r: Role | null) => void;
   snapshot: Snapshot | null;
   snapshotError: string | null;
   loadingSnapshot: boolean;
@@ -37,6 +43,7 @@ interface Ctx {
   confirm: (o: ConfirmOptions) => Promise<boolean>;
 }
 
+const VIEW_AS_KEY = 'ict-view-as';
 const AppCtx = createContext<Ctx | null>(null);
 export function useAppCtx(): Ctx {
   const c = useContext(AppCtx);
@@ -47,6 +54,7 @@ export function useAppCtx(): Ctx {
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [services, setServices] = useState<Services | null>(null);
   const [user, setUser] = useState<Profile | null | undefined>(undefined);
+  const [viewAsRaw, setViewAsRaw] = useState<Role | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [snapshotError, setSnapshotError] = useState<string | null>(null);
   const [loadingSnapshot, setLoading] = useState(false);
@@ -196,9 +204,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const confirm = useCallback((o: ConfirmOptions) => new Promise<boolean>((resolve) => setConfirmState({ ...o, resolve })), []);
 
+  // ── ดูในมุมมองบทบาท (ADMIN) — จำไว้ในแท็บนี้ (sessionStorage) ปิดแท็บแล้วกลับเป็น Admin ──
+  useEffect(() => {
+    try { const v = sessionStorage.getItem(VIEW_AS_KEY); if (v === 'ICO' || v === 'ITL' || v === 'ITM') setViewAsRaw(v); } catch { /* ignore */ }
+  }, []);
+  const setViewAs = useCallback((r: Role | null) => {
+    const v = r && r !== 'ADMIN' ? r : null;
+    try { if (v) sessionStorage.setItem(VIEW_AS_KEY, v); else sessionStorage.removeItem(VIEW_AS_KEY); } catch { /* ignore */ }
+    setViewAsRaw(v);
+  }, []);
+  const viewAs = user && user.role === 'ADMIN' ? viewAsRaw : null;
+  const shownUser = useMemo(() => (user && viewAs ? { ...user, role: viewAs } : user), [user, viewAs]);
+
   const value = useMemo<Ctx>(() => ({
-    services, user, setUser, snapshot, snapshotError, loadingSnapshot, ensureSnapshot, refresh, dark, toggleTheme, toasts, pushToast, confirm,
-  }), [services, user, snapshot, snapshotError, loadingSnapshot, ensureSnapshot, refresh, dark, toggleTheme, toasts, pushToast, confirm]);
+    services, user: shownUser, realUser: user, setUser, viewAs, setViewAs, snapshot, snapshotError, loadingSnapshot, ensureSnapshot, refresh, dark, toggleTheme, toasts, pushToast, confirm,
+  }), [services, shownUser, user, viewAs, setViewAs, snapshot, snapshotError, loadingSnapshot, ensureSnapshot, refresh, dark, toggleTheme, toasts, pushToast, confirm]);
 
   if (configError) return <ConfigErrorScreen message={configError} />;
   return (

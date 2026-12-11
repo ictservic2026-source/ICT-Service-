@@ -5,10 +5,10 @@ import { buildDashData } from '@/lib/analytics/dashboard';
 
 export function useServices(): Services | null { return useAppCtx().services; }
 export function useSession() {
-  const { user, setUser, services } = useAppCtx();
+  const { user, realUser, setUser, services, viewAs, setViewAs } = useAppCtx();
   return {
-    user, setUser,
-    async signOut() { await services?.auth.signOut(); setUser(null); },
+    user, realUser, setUser, viewAs, setViewAs,
+    async signOut() { setViewAs(null); await services?.auth.signOut(); setUser(null); },
   };
 }
 export function useTheme() { const { dark, toggleTheme } = useAppCtx(); return { dark, toggleTheme }; }

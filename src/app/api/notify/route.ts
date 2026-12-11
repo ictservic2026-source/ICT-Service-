@@ -82,6 +82,11 @@ export async function POST(req: Request) {
   if (t.itl_name && !p.itl_name) work.itl_name = t.itl_name;
   const body = { ...p, ...work, ...fromDb, ...links };
 
+  // บันทึกผลการส่งทุกครั้ง (migration 013) — ถ้ายังไม่ได้รัน migration หรือบันทึกไม่ได้ ก็ส่งแจ้งเตือนต่อตามปกติ
+  const logResult = async (ok: boolean, detail: string) => {
+    try { await sb.from('notify_log').insert({ ticket_no: no, event: ev, ok, detail }); } catch { /* ignore */ }
+  };
+
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 9000);
@@ -91,10 +96,12 @@ export async function POST(req: Request) {
       body: JSON.stringify(body),
     });
     clearTimeout(timer);
-    if (!r.ok) return NextResponse.json({ error: `n8n HTTP ${r.status}` }, { status: 502 });
+    if (!r.ok) { await logResult(false, `n8n ตอบกลับ HTTP ${r.status}`); return NextResponse.json({ error: `n8n HTTP ${r.status}` }, { status: 502 }); }
+    await logResult(true, 'ส่งถึง n8n แล้ว');
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error('[api/notify] ส่งต่อ n8n ไม่สำเร็จ', e);
+    await logResult(false, e instanceof Error && e.name === 'AbortError' ? 'n8n ไม่ตอบภายใน 9 วินาที' : 'ติดต่อ n8n ไม่ได้ (n8n/ngrok อาจปิดอยู่)');
     return NextResponse.json({ error: 'n8n unreachable' }, { status: 502 });
   }
 }

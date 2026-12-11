@@ -3,14 +3,15 @@ import { Suspense } from 'react';
 import { PortalPage, type StatCard } from '@/components/portal/PortalPage';
 import { PageLoading } from '@/components/ui/Spinner';
 
-const STATUSES = ['ITL_WAIT','ITM_WAIT','DONE','ICO_WORK','ICO_FINAL','CANCELLED'];
+const STATUSES = ['OPEN','MGR_WAIT','ITL_WAIT','ITM_WAIT','DONE','ICO_WORK','ICO_FINAL','CANCELLED'];
 const CARDS: StatCard[] = [
   { key: 'pending', label: 'รอตรวจ', tone: '', todo: true, next: 'ตรวจ', test: (t) => t.status === 'ITL_WAIT' && t.work_owner !== 'ITL' },
   { key: 'direct', label: 'ส่งตรงถึงฉัน', tone: '', todo: true, next: 'บันทึกงาน', test: (t) => t.status === 'ITL_WAIT' && t.work_owner === 'ITL' },
   { key: 'itm', label: 'ส่ง IT MGR แล้ว', tone: '', next: 'รอ IT MGR', test: (t) => t.status === 'ITM_WAIT' },
   { key: 'back', label: 'ตีกลับ ICO', tone: '', next: 'รอ ICO แก้ไข', test: (t) => t.itl_status === 'BACK_TO_ICO' && t.status === 'ICO_WORK' },
-  { key: 'ico', label: 'ICO กำลังทำ', tone: '', next: 'ดูอย่างเดียว', test: (t) => t.status === 'ICO_WORK' && t.itl_status !== 'BACK_TO_ICO' },
-  { key: 'final', label: 'อนุมัติแล้ว', tone: '', test: (t) => t.status === 'ICO_FINAL' },
+  { key: 'ico', label: 'ICO กำลังทำ', tone: '', next: 'ดู / รับงานไปทำเอง', test: (t) => t.status === 'ICO_WORK' && t.itl_status !== 'BACK_TO_ICO' },
+  { key: 'mgr', label: 'รอหัวหน้างาน', tone: '', next: 'รอหัวหน้าอนุมัติ', test: (t) => t.status === 'OPEN' || t.status === 'MGR_WAIT' },
+  { key: 'final', label: 'อนุมัติแล้ว', tone: '', next: 'งาน Direct ITL ปิดได้', test: (t) => t.status === 'ICO_FINAL' },
   { key: 'done', label: 'เสร็จสิ้น', tone: '', test: (t) => t.status === 'DONE' },
 ];
 

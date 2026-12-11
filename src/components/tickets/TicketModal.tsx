@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeftRight, Check, ChevronDown, CircleAlert, Copy, CornerUpLeft, Link2, Save, Send, Undo2, XCircle } from 'lucide-react';
 import type { CloseResult, CommentRead, Role, Ticket, TicketLog } from '@/types';
-import { CLOSE_RESULTS } from '@/lib/constants';
+import { CLOSE_RESULTS, ROLE_LABEL } from '@/lib/constants';
 import { fmtBaht, fmtDate, fmtDateTime, fmtEstimate, toArray } from '@/lib/utils/format';
 import * as W from '@/lib/workflow/machine';
 import type { ActionResult } from '@/lib/services/ticketActions';
@@ -37,7 +37,7 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
   /** แสดงเป็นแผงด้านขวาของหน้างาน (จอกว้าง) แทนหน้าต่างลอย — เนื้อหาและปุ่มเหมือนกันทุกอย่าง */
   inline?: boolean;
 }) {
-  const { user } = useSession();
+  const { user, realUser, viewAs } = useSession();
   const { snapshot, services, refresh, loading } = useSnapshot();
   const toast = useToast();
   const confirm = useConfirm();
@@ -85,7 +85,7 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
     const mine = new Set(reads.filter((r) => r.user_id === user.id).map((r) => r.log_id));
     const toMark = unreadNotifications(logs, user, mine);
     if (!toMark.length) return;
-    services.repo.markRead(readReceipts(toMark, user))
+    services.repo.markRead(readReceipts(toMark, realUser ?? user))
       .then(async () => { await loadReads(); await refresh(); })
       .catch((e) => { console.error('[notify] markRead', e); toast.error('บันทึกสถานะ "อ่านแล้ว" ไม่สำเร็จ'); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -143,6 +143,12 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
   }
 
   async function run(fn: () => Promise<ActionResult>, ok: string, closeAfter = true) {
+    // Admin ที่กำลัง "ดูในมุมมอง" บทบาทอื่น — ปุ่มยังทำงานจริง จึงถามยืนยันก่อนทุกครั้ง
+    if (viewAs && !(await confirm({
+      title: `ทำรายการนี้จริงในมุมมอง ${ROLE_LABEL[viewAs]}?`,
+      message: `"${ok}" จะเปลี่ยนข้อมูลจริงของ ${ticketNo} และบันทึกในประวัติงานเป็นชื่อ ${me}`,
+      confirmText: 'ทำรายการจริง', tone: 'warn',
+    }))) return false;
     setBusy(true);
     try {
       const r = await fn();

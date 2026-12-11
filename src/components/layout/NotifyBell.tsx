@@ -10,7 +10,7 @@ import type { TicketLog } from '@/types';
 
 /** กระดิ่งแจ้งเตือนคอมเมนต์ใหม่ (notify.js เดิม): ข้อความของคนอื่นที่แท็กถึงเรา/ทั้งทีม และเรายังไม่อ่าน */
 export function NotifyBell() {
-  const { user } = useSession();
+  const { user, realUser } = useSession();
   const { snapshot, services } = useSnapshot();
   const router = useRouter();
   const toast = useToast();
@@ -47,13 +47,13 @@ export function NotifyBell() {
     const ids = logs.map((l) => l.id);
     setReadIds((prev) => new Set([...prev, ...ids]));
     try {
-      await services.repo.markRead(readReceipts(logs, user));
+      await services.repo.markRead(readReceipts(logs, realUser ?? user));
     } catch (e) {
       setReadIds((prev) => { const n = new Set(prev); ids.forEach((id) => n.delete(id)); return n; });
       console.error('[notify] markRead', e);
       toast.error('บันทึกสถานะ "อ่านแล้ว" ไม่สำเร็จ กรุณาลองใหม่');
     }
-  }, [user, services, toast]);
+  }, [user, realUser, services, toast]);
 
   if (!user) return null;
   const shown = unread.slice(0, 50);
