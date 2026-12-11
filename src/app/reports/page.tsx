@@ -61,7 +61,7 @@ export default function ReportsPage() {
   const toggle = (s: TicketStatus) => set({ statuses: f.statuses.includes(s) ? f.statuses.filter((x) => x !== s) : [...f.statuses, s] });
 
   return (
-    <StaffShell roles={['ADMIN']} title="รายงาน / Export" subtitle="ค้นหา แล้วส่งออกเป็น Excel หรือดาวน์โหลดเอกสาร PDF ของเคส" wide>
+    <StaffShell roles={['ICO', 'ITL', 'ITM', 'ADMIN']} title="รายงาน / Export" subtitle="ค้นหา แล้วส่งออกเป็น Excel หรือดาวน์โหลดเอกสาร PDF ของเคส" wide>
       {error && <p role="alert" className="mb-3 rounded-xl border border-err/40 bg-[var(--err-bg)] p-3 text-sm text-err">โหลดข้อมูลไม่สำเร็จ: {error}</p>}
       {loading || !snapshot ? <PageLoading /> : (
         <div className="space-y-4">

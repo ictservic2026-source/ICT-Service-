@@ -25,7 +25,7 @@ const NAV: NavItem[] = [
   { href: '/itm', label: 'IT Manager (อนุมัติ)', icon: <UserCog />, roles: ['ITM', 'ADMIN'] },
   { href: '/dashboard', label: 'Dashboard', icon: <BarChart3 />, roles: ['ICO', 'ITL', 'ITM', 'ADMIN'] },
   { href: '/logbook', label: 'สมุดงาน', icon: <BookOpen />, roles: ['ICO', 'ITL', 'ITM', 'ADMIN'] },
-  { href: '/reports', label: 'รายงาน / Export', icon: <FileSpreadsheet />, roles: ['ADMIN'] },
+  { href: '/reports', label: 'รายงาน / Export', icon: <FileSpreadsheet />, roles: ['ICO', 'ITL', 'ITM', 'ADMIN'] },
   { href: '/demo', label: 'ศูนย์ทดสอบ (Demo)', icon: <FlaskConical />, roles: ['ICO', 'ITL', 'ITM', 'ADMIN'], mockOnly: true },
 ];
 
