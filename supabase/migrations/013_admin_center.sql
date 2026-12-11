@@ -21,5 +21,11 @@ create index if not exists notify_log_created_idx on public.notify_log(created_a
 alter table public.notify_log enable row level security;
 revoke all on public.notify_log from anon, authenticated;
 
+-- ── ให้ profiles.role รับค่า ADMIN ได้ ─────────────────────────────────────
+-- ฐานข้อมูลเดิมมี check constraint "profiles_role_check" ที่ยังไม่มี ADMIN (005 ไม่ได้แก้ให้)
+-- → ตั้งบัญชีเป็น ADMIN แล้วขึ้น ERROR 23514 · ถ้ามีแถวที่ role เป็นค่าอื่นนอกจาก 4 ค่านี้ คำสั่งจะหยุดและไม่เปลี่ยนอะไร
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles add constraint profiles_role_check check (role in ('ICO', 'ITL', 'ITM', 'ADMIN'));
+
 -- ตรวจผล
 select 'notify_log พร้อมใช้' as result, count(*) as rows from public.notify_log;

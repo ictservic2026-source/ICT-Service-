@@ -12,6 +12,8 @@
  *  - "unlink_line"    { id }                               → ยกเลิกการผูก LINE
  *  - "health"         → ค่าตั้งระบบ, n8n ต่อติดไหม, ประวัติส่งแจ้งเตือนล่าสุด
  *  - "activity"       → ประวัติงานที่บัญชี ADMIN เป็นคนกด
+ *
+ * หมายเหตุ: ตาราง profiles ของระบบจริงไม่มีคอลัมน์ email — อีเมลอ่านจาก auth.users (Supabase Auth) เสมอ
  */
 import { NextResponse } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -89,7 +91,7 @@ export async function POST(req: Request) {
     switch (b.action) {
       case 'users': {
         const [{ data: profiles, error }, { data: lines }, au] = await Promise.all([
-          sb.from('profiles').select('id, display_name, role, is_active, email').order('display_name'),
+          sb.from('profiles').select('id, display_name, role, is_active').order('display_name'),
           sb.from('staff_line').select('user_id, line_name, linked_at'),
           authUsers(sb),
         ]);
@@ -102,7 +104,7 @@ export async function POST(req: Request) {
             const l = line.get(p.id);
             return {
               id: p.id, display_name: p.display_name ?? '', role: p.role, is_active: p.is_active !== false,
-              email: p.email || a?.email || '', last_sign_in_at: a?.last_sign_in_at ?? null, invited: a?.invited ?? false,
+              email: a?.email ?? '', last_sign_in_at: a?.last_sign_in_at ?? null, invited: a?.invited ?? false,
               line_name: l ? (l.line_name || 'ผูกแล้ว') : null, line_linked_at: l?.linked_at ?? null,
             };
           }),
@@ -116,20 +118,20 @@ export async function POST(req: Request) {
         if (!EMAIL_RE.test(email)) return bad('รูปแบบอีเมลไม่ถูกต้อง');
         if (name.length < 2) return bad('กรุณาใส่ชื่อที่แสดงในระบบ');
         if (!ROLES.includes(role)) return bad('บทบาทไม่ถูกต้อง');
-        const { data: dup } = await sb.from('profiles').select('id, display_name').ilike('email', email).maybeSingle();
-        if (dup) return bad(`อีเมลนี้มีในระบบแล้ว (${dup.display_name}) — แก้บทบาทหรือเปิดใช้งานจากรายชื่อแทน`);
         let uid: string | null = null;
+        for (const [k, v] of await authUsers(sb)) if (v.email.toLowerCase() === email) uid = k;
         let note = 'ส่งอีเมลเชิญแล้ว ให้ผู้ใช้กดลิงก์ในอีเมลเพื่อตั้งรหัสผ่าน';
-        const inv = await sb.auth.admin.inviteUserByEmail(email, { redirectTo: `${baseUrl(req)}/reset-password` });
-        if (inv.data?.user) uid = inv.data.user.id;
-        else {
-          // มีบัญชีเข้าสู่ระบบอยู่แล้ว (เช่นเคยสมัครไว้) แต่ยังไม่มีสิทธิ์ในระบบนี้ → ผูกสิทธิ์ให้บัญชีเดิม
-          const au = await authUsers(sb);
-          for (const [k, v] of au) if (v.email.toLowerCase() === email) uid = k;
-          if (!uid) return bad(`ส่งอีเมลเชิญไม่สำเร็จ: ${inv.error?.message ?? 'ไม่ทราบสาเหตุ'}`, 502);
+        if (uid) {
+          // มีบัญชีเข้าสู่ระบบอยู่แล้ว — ถ้ามีสิทธิ์ในระบบแล้วให้แก้จากรายชื่อแทน ถ้ายังไม่มีก็ผูกสิทธิ์ให้บัญชีเดิม
+          const { data: dup } = await sb.from('profiles').select('display_name, role').eq('id', uid).maybeSingle();
+          if (dup && ROLES.includes(dup.role)) return bad(`อีเมลนี้มีในระบบแล้ว (${dup.display_name}) — แก้บทบาทหรือเปิดใช้งานจากรายชื่อแทน`);
           note = 'อีเมลนี้มีบัญชีเข้าสู่ระบบอยู่แล้ว จึงเพิ่มสิทธิ์ให้บัญชีเดิม ผู้ใช้เข้าด้วยรหัสเดิมได้เลย (หรือกด "ส่งลิงก์ตั้งรหัสใหม่")';
+        } else {
+          const inv = await sb.auth.admin.inviteUserByEmail(email, { redirectTo: `${baseUrl(req)}/reset-password` });
+          if (!inv.data?.user) return bad(`ส่งอีเมลเชิญไม่สำเร็จ: ${inv.error?.message ?? 'ไม่ทราบสาเหตุ'}`, 502);
+          uid = inv.data.user.id;
         }
-        const { error } = await sb.from('profiles').upsert({ id: uid, display_name: name, role, is_active: true, email }, { onConflict: 'id' });
+        const { error } = await sb.from('profiles').upsert({ id: uid, display_name: name, role, is_active: true }, { onConflict: 'id' });
         if (error) throw error;
         return NextResponse.json({ ok: true, note });
       }
@@ -162,8 +164,7 @@ export async function POST(req: Request) {
 
       case 'reset_password': {
         if (!UUID_RE.test(id)) return bad('ไม่พบผู้ใช้');
-        const { data: p } = await sb.from('profiles').select('email').eq('id', id).maybeSingle();
-        const email = p?.email || (await authUsers(sb)).get(id)?.email;
+        const email = (await authUsers(sb)).get(id)?.email;
         if (!email) return bad('ผู้ใช้นี้ไม่มีอีเมลในระบบ');
         const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: `${baseUrl(req)}/reset-password` });
         if (error) return bad(`ส่งอีเมลไม่สำเร็จ: ${error.message}`, 502);
