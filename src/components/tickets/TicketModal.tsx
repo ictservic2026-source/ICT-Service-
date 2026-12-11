@@ -17,7 +17,7 @@ import { X as XIcon } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Tabs } from '@/components/ui/Tabs';
 import { StatusBadge, UrgentBadge, Badge } from '@/components/ui/Badge';
-import { Stepper } from '@/components/ui/Stepper';
+import { Stepper, endLogOf } from '@/components/ui/Stepper';
 import { KV, Section } from '@/components/ui/Card';
 import { Field, Input, Select, Textarea } from '@/components/ui/Field';
 import { PageLoading } from '@/components/ui/Spinner';
@@ -45,6 +45,8 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
   const [busy, setBusy] = useState(false);
   const [reads, setReads] = useState<CommentRead[]>([]);
   const [decision, setDecision] = useState('');
+  /** ICO กด "ยกเลิกงาน" → แสดงช่องเหตุผล (บังคับกรอก) แล้วค่อยกดยืนยัน */
+  const [cancelMode, setCancelMode] = useState(false);
   /** แผงลิงก์อนุมัติ/ประเมินที่เปิดอยู่ — ซ่อนไว้เป็นค่าเริ่มต้น กันกดส่งผิดคน */
   const [openFU, setOpenFU] = useState<string | null>(null);
   const [form, setForm] = useState<WorkFormState | null>(null);
@@ -184,6 +186,18 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
     if (!(await confirm({ title: 'ส่งต่อให้ ITL ดำเนินการโดยตรง?', message: 'ICO จะไม่บันทึกรายละเอียดงาน — ITL เป็นผู้ดำเนินการเองและ ICO ปิดงานหลัง ITM อนุมัติ', confirmText: 'ส่งตรง ITL' }))) return;
     await run(() => services.actions.icoDirect(ticket.ticket_no, me), 'ส่งต่อ ITL (Direct) เรียบร้อย');
   };
+  const icoCanCancel = portal === 'ICO' && W.ICO_CAN_CANCEL.includes(ticket.status);
+  const icoCancel = async () => {
+    if (!cancelMode) { setCancelMode(true); setDecision(''); return; }
+    if (!decision.trim()) { toast.error('กรุณาระบุเหตุผลที่ยกเลิก เช่น ผู้ใช้ไม่ต้องการแล้ว'); return; }
+    if (!(await confirm({ title: 'ยืนยันยกเลิกงาน?', message: `เหตุผล: ${decision.trim()} · ระบบจะแจ้ง ITL และ IT Manager ทาง LINE พร้อมเหตุผลนี้ · ย้อนกลับไม่ได้`, confirmText: 'ยกเลิกงาน', tone: 'danger' }))) return;
+    await run(() => services.actions.icoCancel(ticket.ticket_no, decision, me), 'ยกเลิกงานแล้ว — แจ้ง ITL / IT Manager แล้ว');
+    setCancelMode(false);
+  };
+  const itlTake = async () => {
+    if (!(await confirm({ title: 'รับงานนี้ไปทำเอง?', message: 'งานจะเปลี่ยนเป็นแบบ Direct ITL เหมือน ICO กด "ส่งตรง ITL" — ITL บันทึกงานเอง แล้วส่ง IT Manager อนุมัติ · ปิดงานได้ทั้ง ITL และ ICO', confirmText: 'รับงานไปทำ' }))) return;
+    await run(() => services.actions.itlTakeOver(ticket.ticket_no, me), 'รับงานแล้ว — บันทึกงานได้เลย', false);
+  };
   const icoClose = async () => {
     if (!A.isDirectItl && !close.summary.trim()) { toast.error('กรุณากรอกสรุปผลการดำเนินงานก่อนปิด'); setTab('work'); return; }
     const costTxt = close.cost.trim();
@@ -225,7 +239,7 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
   };
 
   /* ───── footer ───── */
-  const showDecisionBox = (portal === 'ITL' && A.itlCanDecide) || (portal === 'ITM' && A.itmCanDecide) || (portal === 'ITL' && A.itlCanSaveWork && !A.isApproved);
+  const showDecisionBox = (icoCanCancel && cancelMode) || (portal === 'ITL' && A.itlCanDecide) || (portal === 'ITM' && A.itmCanDecide) || (portal === 'ITL' && A.itlCanSaveWork && !A.isApproved);
   const missing = formEditable && form ? workMissing(form) : [];
   const showSig = !!user && ((portal === 'ICO' && icoEdit && !A.isApproved) || (portal === 'ITL' && A.itlCanDecide) || (portal === 'ITM' && A.itmCanDecide));
   /* ท้ายใบงาน: บรรทัดเดียว (ลายเซ็น · สถานะช่องบังคับ · ปุ่ม) — ไม่กินพื้นที่ฟอร์ม */
@@ -233,7 +247,7 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
     <div className="flex w-full flex-col gap-2">
       {showDecisionBox && (
         <Textarea value={decision} onChange={(e) => setDecision(e.target.value)} rows={2} maxLength={1000} data-testid="decision-comment" aria-label="ความเห็นประกอบการพิจารณา"
-          className="min-h-0 py-2" placeholder={portal === 'ITM' ? 'ความเห็น IT Manager (จำเป็นเมื่อตีกลับ/ยกเลิก)…' : 'ความเห็นหัวหน้า ICO (จำเป็นเมื่อตีกลับ)…'} />
+          className="min-h-0 py-2" placeholder={portal === 'ICO' ? 'เหตุผลที่ยกเลิก (จำเป็น) เช่น ผู้ใช้ไม่ต้องการแล้ว / แก้ไขเองได้แล้ว…' : portal === 'ITM' ? 'ความเห็น IT Manager (จำเป็นเมื่อตีกลับ/ยกเลิก)…' : 'ความเห็นหัวหน้า ICO (จำเป็นเมื่อตีกลับ)…'} />
       )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {showSig && user && (
@@ -253,11 +267,15 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
         )}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {!inline && <Button variant="ghost" onClick={onClose}>ปิด</Button>}
+          {icoCanCancel && cancelMode && <Button variant="ghost" onClick={() => setCancelMode(false)} disabled={busy}>ไม่ยกเลิก</Button>}
+          {icoCanCancel && <Button variant="ghost" onClick={icoCancel} loading={busy} data-testid="btn-ico-cancel" className="text-err"><XCircle className="size-4" />{cancelMode ? 'ยืนยันยกเลิกงาน' : 'ยกเลิกงาน'}</Button>}
           {portal === 'ICO' && A.icoCanDirectForward && <Button variant="ghost" onClick={icoDirect} loading={busy} data-testid="btn-direct" className="text-[var(--warn-fg)]"><ArrowLeftRight className="size-4" />ส่งตรง ITL</Button>}
           {portal === 'ICO' && icoEdit && <>
             <Button variant="secondary" onClick={icoSave(false)} loading={busy} data-testid="btn-save-draft"><Save className="size-4" />{A.isApproved ? 'บันทึกความคืบหน้า' : 'บันทึกร่าง'}</Button>
             {!A.isApproved && <Button onClick={icoSave(true)} loading={busy} data-testid="btn-send-itl"><Send className="size-4" />บันทึกและส่ง ITL</Button>}
           </>}
+          {portal === 'ITL' && A.icoCanDirectForward && <Button onClick={itlTake} loading={busy} data-testid="btn-itl-take"><ArrowLeftRight className="size-4" />รับงานไปทำเอง</Button>}
+          {portal === 'ITL' && A.icoCanClose && A.isDirectItl && <Button variant="success" onClick={icoClose} loading={busy} data-testid="btn-itl-close"><Check className="size-4" />ปิดงาน</Button>}
           {portal === 'ICO' && A.icoCanClose && <Button variant="success" onClick={icoClose} loading={busy} data-testid="btn-close-work"><Check className="size-4" />ปิดงาน</Button>}
           {portal === 'ITL' && A.itlCanSaveWork && <Button variant="secondary" onClick={itlSave} loading={busy} data-testid="btn-itl-save"><Save className="size-4" />บันทึกงาน</Button>}
           {portal === 'ITL' && A.itlCanDecide && <>
@@ -281,7 +299,7 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
     <Frame inline={inline} onClose={onClose} title={<span className="flex items-center gap-2"><span className="num">{ticket.ticket_no}</span><StatusBadge status={ticket.status} bounced={bounced} />{svc?.priority === 'URGENT' && <UrgentBadge />}{A.isDirectItl && <Badge tone="orange">Direct ITL</Badge>}</span>}
       subtitle={`${ticket.requester_name} · ${ticket.department} · แจ้งเมื่อ ${fmtDateTime(ticket.request_date)}`} footer={footer}>
       <div data-testid="ticket-modal" data-ticket={ticket.ticket_no} data-status={ticket.status}>
-        <Stepper status={ticket.status} bounced={bounced} />
+        <Stepper status={ticket.status} bounced={bounced} endLog={endLogOf(logs, ticket.status)} />
         <div className="mt-3 space-y-2">
           {bounced && <Banner tone="err" icon={<AlertTriangle className="size-4" />} testId="banner-bounce"><b>ถูกตีกลับ — รอ ICO แก้ไข</b>{lastBack?.comment ? <> · เหตุผล: {lastBack.comment}</> : null}{lastBack?.action_by ? <span className="text-mute"> (โดย {lastBack.action_by})</span> : null}</Banner>}
           {bouncedItl && <Banner tone="warn" icon={<AlertTriangle className="size-4" />} testId="banner-bounce-itl"><b>IT Manager ตีกลับให้ ITL แก้ไข</b>{lastBack?.comment ? <> · เหตุผล: {lastBack.comment}</> : null}</Banner>}
@@ -362,7 +380,7 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
                   </div>
                 </div>
               )}
-              {A.icoCanClose && portal === 'ICO' && A.isDirectItl && <Banner tone="info">งาน Direct ITL — ปิดงานได้ทันที (ไม่ต้องกรอกสรุป)</Banner>}
+              {A.icoCanClose && (portal === 'ICO' || portal === 'ITL') && A.isDirectItl && <Banner tone="info">งาน Direct ITL — ปิดงานได้ทันที (ไม่ต้องกรอกสรุป) · ICO หรือ ITL ปิดก็ได้</Banner>}
               {formEditable && form
                 ? <WorkForm value={form} onChange={setForm} errors={formErr} requesterAsset={ticket.asset_id} exec={A.isApproved} />
                 : (portal === 'ICO' && !A.icoCanWork && ticket.status === 'OPEN')

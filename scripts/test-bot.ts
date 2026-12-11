@@ -265,6 +265,32 @@ async function main() {
     { const rr = await handleIntent(d, U('1'), 'r', { action: 'summary', month: '2026-11' }); console.log('--- สรุปเดือน ---\n' + txt(rr)); const n = (txt(rr).match(/ยังค้าง (\d+)/) ?? [])[1]; const sum = [...txt(rr).matchAll(/^   – .*? (\d+)(?: \(|$)/gm)].reduce((a, m) => a + Number(m[1]), 0); ok(String(sum) === n, `แยกขั้นงานค้างรวมกัน ${sum} = ค้าง ${n}`); }
   }
 
+  // ITL รับงานแทน ICO → เป็นงาน Direct ITL · ITL ปิดงานได้หลัง ITM อนุมัติ
+  {
+    const cand = [] as string[];
+    for (const t of (await repo.snapshot()).tickets.filter((x) => x.status === 'ICO_WORK')) { if (!(await repo.getService(t.ticket_no))) cand.push(t.ticket_no); }
+    const no = cand[0];
+    if (no) {
+      await actions.itlTakeOver(no, 'ศราวุธ');
+      const svc = await repo.getService(no);
+      ok((await repo.getTicket(no))?.status === 'ITL_WAIT' && svc?.work_owner === 'ITL', 'ITL รับงานแทน → Direct ITL รอ ITL');
+      let threw = false; try { await actions.itlTakeOver(no, 'ศราวุธ'); } catch { threw = true; }
+      ok(threw, 'รับงานแทนซ้ำไม่ได้');
+    } else fails.push('ไม่มีงาน ICO_WORK ที่ยังไม่บันทึกให้ทดสอบรับงานแทน');
+  }
+
+  // ICO ยกเลิกงาน: ต้องมีเหตุผล · บันทึกว่าใครยกเลิก (ไม่ใช่ IT Manager)
+  {
+    const tk = (await repo.snapshot()).tickets.find((t) => t.status === 'ICO_WORK');
+    if (tk) {
+      let threw = false; try { await actions.icoCancel(tk.ticket_no, '  ', 'สุรชัย'); } catch { threw = true; }
+      ok(threw, 'ICO ยกเลิกโดยไม่ใส่เหตุผล → ไม่ได้');
+      await actions.icoCancel(tk.ticket_no, 'ผู้ใช้ไม่ต้องการแล้ว', 'สุรชัย');
+      const lg = (await repo.snapshot()).logs.filter((l) => l.ticket_no === tk.ticket_no && l.status === 'CANCELLED').pop();
+      ok((await repo.getTicket(tk.ticket_no))?.status === 'CANCELLED' && lg?.action_by === 'สุรชัย' && lg?.comment === 'ผู้ใช้ไม่ต้องการแล้ว', 'ICO ยกเลิก → บันทึกชื่อ ICO และเหตุผล');
+    } else fails.push('ไม่มีงาน ICO_WORK ให้ทดสอบยกเลิก');
+  }
+
   // intent แปลกๆ ไม่พัง
   r = await handleIntent(d, U('1'), 'r', { action: 'drop_table' });
   ok(txt(r).includes('ไม่เข้าใจ'), 'intent ไม่รู้จัก → ตอบสุภาพ');

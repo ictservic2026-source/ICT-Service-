@@ -5,7 +5,7 @@ import { fmtDate, fmtDateTime } from '@/lib/utils/format';
 import { LOG_STATUS_TH, STEP_LABEL } from '@/lib/constants';
 import { useServices } from '@/hooks';
 import { Drawer } from '@/components/ui/Modal';
-import { Stepper } from '@/components/ui/Stepper';
+import { Stepper, endLogOf } from '@/components/ui/Stepper';
 import { KV, Section } from '@/components/ui/Card';
 import { StatusBadge } from '@/components/ui/Badge';
 import { WorkView } from '@/components/tickets/WorkForm';
@@ -29,7 +29,7 @@ export function TicketDrawer({ ticketNo, onClose }: { ticketNo: string | null; o
       {d === undefined ? <p className="py-10 text-center text-sm text-sub">กำลังโหลด…</p> : d === null ? <p className="py-10 text-center text-sm text-sub">ไม่พบข้อมูล</p> : (
         <div data-testid="ticket-drawer">
           <div className="mb-3"><StatusBadge status={d.t.status} bounced={bounced} /></div>
-          <Stepper status={d.t.status} bounced={bounced} />
+          <Stepper status={d.t.status} bounced={bounced} endLog={endLogOf(d.logs, d.t.status)} />
           <div className="mt-4">
             <Section title="คำขอ"><KV k="สถานที่" v={d.t.location} /><KV k="Asset" v={d.t.asset_id} /><KV k="วันที่แจ้ง" v={fmtDate(d.t.request_date)} /><p className="mt-2 rounded-xl bg-surface-2 p-3 text-sm whitespace-pre-wrap break-words">{d.t.issue_detail}</p></Section>
             <Section title="งานที่ดำเนินการ"><WorkView svc={d.svc} /></Section>

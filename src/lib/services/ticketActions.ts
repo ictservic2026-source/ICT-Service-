@@ -129,6 +129,12 @@ export class TicketActions {
   async icoDirect(no: string, by: string): Promise<ActionResult> {
     return this.run(no, (t, svc) => W.icoDirectForward(t, svc, by, this.ctx()), W.ICO_CAN_WORK);
   }
+  async icoCancel(no: string, reason: string, by: string): Promise<ActionResult> {
+    return this.run(no, (t) => W.icoCancel(t, reason, by, this.ctx()), W.ICO_CAN_CANCEL);
+  }
+  async itlTakeOver(no: string, by: string): Promise<ActionResult> {
+    return this.run(no, (t, svc) => W.itlTakeOver(t, svc, by, this.ctx()), W.ICO_CAN_WORK);
+  }
   async icoClose(no: string, input: W.CloseInput): Promise<ActionResult> {
     return this.run(no, (t, svc) => W.icoClose(t, svc, input, this.ctx()), W.CAN_CLOSE);
   }

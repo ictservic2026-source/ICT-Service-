@@ -262,6 +262,36 @@ export function icoDirectForward(t: Ticket, svc: TicketService | null, by: strin
   };
 }
 
+/** ICO ยกเลิกงาน (เช่น ผู้ใช้ไม่ต้องการแล้ว) — ต้องมีเหตุผล · แจ้ง ITL / IT Manager ทาง LINE พร้อมเหตุผล */
+export const ICO_CAN_CANCEL: TicketStatus[] = ['OPEN', 'MGR_WAIT', 'ICO_WORK', 'ICO_FINAL'];
+export function icoCancel(t: Ticket, reason: string | undefined, by: string, ctx: Ctx): Transition {
+  if (!ICO_CAN_CANCEL.includes(t.status)) throw new WorkflowError('งานนี้อยู่ระหว่างรอ ITL / IT Manager พิจารณา — ยกเลิกจากฝั่ง ICO ไม่ได้');
+  const cm = clean(reason);
+  if (!cm) throw new WorkflowError('กรุณาระบุเหตุผลที่ยกเลิก (เช่น ผู้ใช้ไม่ต้องการแล้ว)');
+  const who = clean(by) || 'ICO';
+  return {
+    ticketPatch: { status: 'CANCELLED' },
+    logs: [{ ticket_no: t.ticket_no, step_name: 'ICO_CHECK', status: 'CANCELLED', action_by: who, comment: cm }],
+    event: baseEvent(t, ctx, 'CANCELLED', 'CANCELLED', 'CANCELLED', { cancel_reason: cm, cancelled_by: who, cancelled_role: 'ICO' }),
+  };
+}
+
+/** ITL รับงานไปทำเอง (เช่น ICO ลา) — ผลเหมือน ICO กด "ส่งตรง ITL" ทุกอย่าง ต่างแค่คนกด */
+export function itlTakeOver(t: Ticket, svc: TicketService | null, by: string, ctx: Ctx): Transition {
+  if (svc) throw new WorkflowError('ICO เริ่มบันทึกงานนี้แล้ว — รับงานแทนไม่ได้ (ให้ ICO ส่งต่อตามปกติ)');
+  if (!ICO_CAN_WORK.includes(t.status)) throw new WorkflowError('งานนี้ไม่ได้อยู่ในขั้นตอนที่รับไปทำได้');
+  const who = clean(by) || 'ITL';
+  return {
+    servicePatch: { work_owner: 'ITL', updated_at: iso(ctx) },
+    ticketPatch: { status: 'ITL_WAIT', ico_submitted_at: iso(ctx) },
+    logs: [{
+      ticket_no: t.ticket_no, step_name: 'ICO_CHECK', status: 'DIRECT_FORWARD_ITL', action_by: who,
+      comment: `ITL รับงานไปทำเองแทน ICO (${who}) — ดำเนินการแบบงาน Direct ITL`,
+    }],
+    event: baseEvent(t, ctx, 'DIRECT_FORWARD_ITL', 'SUBMITTED', 'ITL_WAIT', { forwarded_by: who }),
+  };
+}
+
 /* ═══════════════ 5) ITL บันทึกงาน Direct ITL (admin-itl.js → saveITLWork) ═══════════════ */
 export function itlSaveWork(t: Ticket, svc: TicketService | null, input: WorkInput, comment: string | undefined, ctx: Ctx): Transition {
   if (svc?.work_owner !== 'ITL') throw new WorkflowError('บันทึกงาน ITL ได้เฉพาะงานที่ ICO ส่งตรงให้ ITL');
@@ -336,6 +366,7 @@ export function itmDecision(
     }],
     event: baseEvent(t, ctx, evName, action, newStatus, {
       itm_name: clean(by), itm_comment: cm,
+      ...(action === 'CANCELLED' ? { cancel_reason: cm, cancelled_by: clean(by), cancelled_role: 'ITM' } : {}),
       itm_approved_at: action === 'ITM_APPROVE' ? iso(ctx) : '',
       repair_cost: svc?.repair_cost || 0, action_detail: svc?.action_detail || '',
     }),
@@ -377,7 +408,7 @@ export function icoClose(t: Ticket, svc: TicketService | null, input: CloseInput
     ticketPatch: { status: 'DONE', closed_at: iso(ctx) },
     logs: [{
       ticket_no: t.ticket_no, step_name: 'ICT_ACTION', status: 'DONE', action_by: staff,
-      comment: (direct ? 'ICO ปิดงาน Direct ITL หลัง ITM อนุมัติ' : `ปิดงาน — ${summary}`) + (self ? ' (ICT แจ้งเอง ไม่ส่งแบบประเมิน)' : ''),
+      comment: (direct ? 'ปิดงาน Direct ITL หลัง ITM อนุมัติ' : `ปิดงาน — ${summary}`) + (self ? ' (ICT แจ้งเอง ไม่ส่งแบบประเมิน)' : ''),
     }],
     event: baseEvent(t, ctx, 'DONE', 'CLOSED', 'DONE', {
       staff_name: staff, close_summary: direct ? '' : summary, close_result: input.result || '',
