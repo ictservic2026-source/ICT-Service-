@@ -309,15 +309,13 @@ export default function DashboardPage() {
                     <p className="num text-3xl font-bold" data-testid="cost-total">{fmtBaht(v.cost.total)}<span className="ml-1 text-sm font-normal text-mute">บาท</span></p>
                     <p className="mt-0.5 text-xs text-mute">ยอดจริงที่บันทึกแล้ว</p>
                     {v.est.count > 0 && (
-                      <p className="mt-3 rounded-lg bg-[var(--warn-bg)] px-3 py-2 text-xs text-sub" data-testid="cost-estimate" title={v.est.nos.join(', ')}>
-                        รอยอดจริงอีก <b className="num">{v.est.count}</b> เคส · ประมาณการรวม <b className="num">{fmtEstimate(v.est.min, v.est.max)}</b> (ยังไม่นับในยอดรวม)
-                      </p>
+                      <div className="mt-3 rounded-lg bg-[var(--warn-bg)] px-3 py-2 text-xs text-sub" data-testid="cost-estimate">
+                        <p>รอยอดจริงอีก <b className="num">{v.est.count}</b> เคส · ประมาณการรวม <b className="num">{fmtEstimate(v.est.min, v.est.max)}</b> (ยังไม่นับในยอดรวม)</p>
+                        <p className="mt-1 flex flex-wrap gap-1.5">{v.est.nos.map((no) => (
+                          <button key={no} type="button" onClick={() => setDrawer(no)} className="num rounded-md border border-line bg-surface px-1.5 py-0.5 font-semibold text-brand-d hover:border-brand">{no}</button>
+                        ))}</p>
+                      </div>
                     )}
-                    <dl className="mt-3 space-y-1 text-xs">
-                      <div className="flex justify-between gap-3 border-t border-line/70 pt-1"><dt className="text-sub">งาน ICO</dt><dd className="num font-semibold">{fmtBaht(v.cost.ico)} ({Math.round(v.cost.icoPct)}%)</dd></div>
-                      <div className="flex justify-between gap-3 border-t border-line/70 pt-1"><dt className="text-sub">งาน Direct ITL</dt><dd className="num font-semibold">{fmtBaht(v.cost.itl)} ({Math.round(v.cost.itlPct)}%)</dd></div>
-                      <div className="flex justify-between gap-3 border-t border-line/70 pt-1"><dt className="text-sub">เฉลี่ยต่อเคสที่มีค่าใช้จ่าย</dt><dd className="num font-semibold">{v.cost.count ? fmtBaht(Math.round(v.cost.total / v.cost.count)) : '—'}</dd></div>
-                    </dl>
                   </div>
                 </Card>
                 <Card className="lg:col-span-2">
@@ -331,7 +329,7 @@ export default function DashboardPage() {
                   <div className="max-h-[360px] overflow-y-auto p-5"><ValueBars rows={v.costDept} unit="บาท" active={f.dept} onPick={(d) => set({ dept: d })} /></div>
                 </Card>
                 <Card className="lg:col-span-2">
-                  <CardHeader title="งานที่มีค่าใช้จ่าย" subtitle="คลิกหัวคอลัมน์เพื่อเรียง · คลิกแถวเพื่อดูรายละเอียด" />
+                  <CardHeader title="งานที่มีค่าใช้จ่าย" subtitle={`${v.cost.count} เคส รวม ${fmtBaht(v.cost.total)} · คลิกหัวคอลัมน์เพื่อเรียง · คลิกแถวเพื่อดูรายละเอียด`} />
                   <CostTable rows={v.topCost} onOpen={setDrawer} />
                 </Card>
               </div>

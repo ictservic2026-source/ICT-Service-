@@ -17,7 +17,7 @@ const CARDS: StatCard[] = [
 export default function ICOPage() {
   return (
     <Suspense fallback={<PageLoading />}>
-      <PortalPage role="ICO" roles={['ICO','ADMIN']} title="งานของฉัน (ICO)" subtitle="รับงาน บันทึกงาน ส่งต่อ ITL และปิดงาน" listStatuses={STATUSES} withOverview cards={CARDS} />
+      <PortalPage role="ICO" roles={["ICO","ADMIN"]} showCost title="งานของฉัน (ICO)" subtitle="รับงาน บันทึกงาน ส่งต่อ ITL และปิดงาน" listStatuses={STATUSES} withOverview cards={CARDS} />
     </Suspense>
   );
 }

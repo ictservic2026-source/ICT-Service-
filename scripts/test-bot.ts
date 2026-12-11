@@ -137,15 +137,17 @@ async function main() {
   // Gemini ฝั่งเซิร์ฟเวอร์: แปลคำถาม → ดึงข้อมูลจริง → อธิบาย
   {
     let seen = '';
+    // เลือกงานที่มีอยู่จริงในข้อมูลจำลอง (เลขงานเปลี่ยนตามวันที่รัน) และไม่ได้รอ ITL/ITM — การ์ดจะไม่มีปุ่มอนุมัติ
+    const caseNo = (await repo.snapshot()).tickets.find((t) => t.status === 'DONE')!.ticket_no;
     const fake = {
-      async json(_s: string, q: string) { return q.includes('ทำไม') ? { action: 'analyze', range: 'all' } : q.includes('2611') ? { action: 'ticket', ticket_no: '2611-21' } : { action: 'find', group: 'itm' }; },
+      async json(_s: string, q: string) { return q.includes('ทำไม') ? { action: 'analyze', range: 'all' } : q.includes('เล่าเคส') ? { action: 'ticket', ticket_no: caseNo } : { action: 'find', group: 'itm' }; },
       async write(_s: string, t: string) { seen = t; return 'สรุปจากข้อมูลจริง'; },
     };
     const dAI = { ...d, ai: fake };
     r = await handleEvent(dAI, msg(U('1'), 'ทำไมเดือนนี้งานเยอะ'));
     ok(txt(r).startsWith('🤖 สรุปจากข้อมูลจริง') && seen.includes('จำนวนงาน:') && /ICT-\d{4}-\d+ \| /.test(seen), 'analyze ส่งข้อมูลงานจริงให้ AI อธิบาย');
-    r = await handleEvent(dAI, msg(U('1'), 'เล่าเคส 2611-21 หน่อย'));
-    ok(seen.includes('เลขงาน ICT-2611-21') && seen.includes('อาการ:') && r.messages.length === 1 && JSON.stringify(r.messages).includes('ดูการ์ดงาน'), 'ticket (ไม่มีปุ่มอนุมัติ): ข้อความเดียว + ปุ่มดูการ์ด');
+    r = await handleEvent(dAI, msg(U('1'), `เล่าเคส ${caseNo} หน่อย`));
+    ok(seen.includes(`เลขงาน ${caseNo}`) && seen.includes('อาการ:') && r.messages.length === 1 && JSON.stringify(r.messages).includes('ดูการ์ดงาน'), 'ticket (ไม่มีปุ่มอนุมัติ): ข้อความเดียว + ปุ่มดูการ์ด');
     r = await handleEvent(dAI, msg(U('1'), 'รออนุมัติมีอะไรบ้าง'));
     ok(seen.includes('รอ IT Manager อนุมัติ') && r.messages.length === 1 && JSON.stringify(r.messages).includes('a=t'), 'find: ข้อความเดียว + ปุ่มเลขงาน');
     const broken = { ...d, ai: { async json() { return { action: 'find', group: 'itm' }; }, async write(): Promise<string> { throw new Error('down'); } } };

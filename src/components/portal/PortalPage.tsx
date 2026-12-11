@@ -57,6 +57,7 @@ export function PortalPage({ role, title, subtitle, listStatuses, includeBounced
   const [status, setStatus] = useState('');
   const [cat, setCat] = useState('');
   const [month, setMonth] = useState(''); // '' = ทุกเดือน, หรือ YYYY-MM ของวันที่แจ้ง
+  const [costF, setCostF] = useState<'' | 'paid' | 'est' | 'none'>(''); // กรองตามค่าใช้จ่าย — ใช้ตรวจ/ย้อนกลับไปลงยอดจริง
   const [card, setCard] = useState(cards[0]?.key ?? '');
   const [openNo, setOpenNo] = useState<string | null>(null);
   const [svNo, setSvNo] = useState<string | null>(null);
@@ -95,10 +96,14 @@ export function PortalPage({ role, title, subtitle, listStatuses, includeBounced
       if (c && !c.test(r.t, r)) return false;
       if (status && r.t.status !== status) return false;
       if (cat && r.t.job_category !== cat) return false;
+      if (costF === 'paid' && !(Number(r.cost) > 0)) return false;
+      if (costF === 'est' && (Number(r.cost) > 0 || !r.estimate)) return false;
+      if (costF === 'none' && (Number(r.cost) > 0 || r.estimate)) return false;
       if (s && !`${r.t.ticket_no} ${r.t.requester_name} ${r.t.department} ${r.t.issue_detail} ${r.t.asset_id ?? ''}`.toLowerCase().includes(s)) return false;
       return true;
     });
-  }, [inMonth, q, status, cat, card, cards]);
+  }, [inMonth, q, status, cat, costF, card, cards]);
+  const costSum = useMemo(() => filtered.reduce((a, r) => a + (Number(r.cost) || 0), 0), [filtered]);
 
   // แถบสรุปวันนี้: นับจากกล่องที่เป็น "งานที่ต้องทำ" (todo) ของบทบาทนี้
   const today = useMemo(() => {
@@ -123,7 +128,7 @@ export function PortalPage({ role, title, subtitle, listStatuses, includeBounced
 
   const nextOf = (r: Row) => cards.find((c) => c.next && c.test(r.t, r))?.next ?? '';
   const greet = (() => { const h = new Date().getHours(); return h < 12 ? 'สวัสดีตอนเช้า' : h < 17 ? 'สวัสดีตอนบ่าย' : 'สวัสดีตอนเย็น'; })();
-  const anyFilter = !!(q || status || cat || month);
+  const anyFilter = !!(q || status || cat || month || costF);
 
   return (
     <StaffShell roles={roles} title={title} subtitle={subtitle} wide
@@ -184,11 +189,19 @@ export function PortalPage({ role, title, subtitle, listStatuses, includeBounced
                 <option value="">ทุกประเภท</option>
                 {JOB_CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
               </Select>
+              {(
+                <Select value={costF} onChange={(e) => setCostF(e.target.value as typeof costF)} className="h-9! w-auto! text-[13px]" aria-label="ค่าใช้จ่าย" data-testid="filter-cost">
+                  <option value="">ทุกค่าใช้จ่าย</option>
+                  <option value="paid">มีค่าใช้จ่าย (ยอดจริง)</option>
+                  <option value="est">รอยอดจริง (มีแต่ประมาณการ)</option>
+                  <option value="none">ไม่มีค่าใช้จ่าย</option>
+                </Select>
+              )}
               <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-9! w-auto! text-[13px]" aria-label="สถานะ" data-testid="filter-status">
                 <option value="">ทุกสถานะ</option>
                 {STATUS_ORDER.filter((s) => listStatuses.includes(s)).map((s) => <option key={s} value={s}>{STATUS_META[s].label}</option>)}
               </Select>
-              {anyFilter && <Button variant="ghost" size="sm" onClick={() => { setQ(''); setStatus(''); setCat(''); setMonth(''); }}>ล้าง</Button>}
+              {anyFilter && <Button variant="ghost" size="sm" onClick={() => { setQ(''); setStatus(''); setCat(''); setMonth(''); setCostF(''); }}>ล้าง</Button>}
             </div>
           </div>
 
@@ -197,7 +210,7 @@ export function PortalPage({ role, title, subtitle, listStatuses, includeBounced
             <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card" aria-label="รายการงาน">
               <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
                 <h2 className="text-[15px] font-semibold">{cards.find((c) => c.key === card)?.label ?? 'ทั้งหมด'}</h2>
-                <span className="text-xs text-mute">{filtered.length} งาน · กดงานเพื่อเปิดใบงาน</span>
+                <span className="text-xs text-mute">{filtered.length} งาน{costSum > 0 ? ` · ค่าใช้จ่ายรวม ${costSum.toLocaleString('th-TH', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} บาท` : ''} · กดงานเพื่อเปิดใบงาน</span>
               </div>
               <WorkList rows={filtered} master={snapshot.workStatus} selected={panelOpen ? openNo : null} onOpen={pick} nextLabel={nextOf} showCost={showCost} onSurvey={setSvNo} />
             </section>
