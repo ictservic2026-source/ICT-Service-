@@ -102,7 +102,7 @@ export default function SurveyPage() {
       {phase === 'form' && t && (
         <div className="mx-auto max-w-2xl space-y-4 px-4 py-8 sm:px-6">
           <div><h1 className="flex items-center gap-2 text-xl font-semibold"><Star className="size-5 text-warn" />แบบประเมินความพึงพอใจ</h1>
-            <p className="text-sm text-sub">FM-IC-001 · ใช้เวลาไม่ถึง 1 นาที</p></div>
+            <p className="text-sm text-sub"></p></div>
           <Card className="p-5">
             <div className="flex items-center justify-between"><span className="num font-bold text-brand-d" data-testid="survey-ticket-no">{t.ticket_no}</span><span className="text-xs text-sub">{fmtShortDate(t.request_date)}</span></div>
             <p className="mt-2 text-sm"><span className="text-sub">ผู้แจ้ง: </span>{t.requester_name} — {t.department}</p>
