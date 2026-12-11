@@ -462,12 +462,13 @@ Deno.serve(async (req) => {
     // 4.1) ช่องข้อความยาวที่มีเส้นบรรทัดในแบบฟอร์ม → วางตัวหนังสือบนเส้นพอดี
     //   ระยะเส้นในแบบฟอร์ม FM-IC-001 Rev.9 = 21.7 pt (วัดจากไฟล์ต้นฉบับ)
     //   1) ปกติ: บรรทัดละแถว ตัวใหญ่สุดที่พอ 14 → 11 pt
-    //   2) ข้อความยาว: ตัว 10 pt · แถวบน ๆ 2 บรรทัด แถวที่เหลือ 1 บรรทัด (เต็มถึงแถวล่างสุด ไม่ทับเส้น)
+    //   2) ข้อความยาว: ตัว 10 pt · แถวล่าง ๆ 2 บรรทัด แถวบน 1 บรรทัด (เต็มถึงแถวล่างสุด ไม่ทับเส้น)
     //   3) ยังไม่พอ: แบบ 1) แล้วพิมพ์ฉบับเต็มในหน้า "รายละเอียดเพิ่มเติม" — ไม่ย่อจนอ่านไม่ออก ไม่ตัดทิ้ง
     // ===============================================================
     type Row = { x0: number; x1: number; bottom: number };
     const ROW_H = 21.7;
-    const drawInRows = (text: any, rows: Row[], label: string) => {
+    // single = แถวที่ห้ามวาง 2 บรรทัด (แถวที่มีหัวข้อ/เลขข้อพิมพ์อยู่ต้นแถว) — บรรทัดเกินไปใช้แถวอื่นแทน
+    const drawInRows = (text: any, rows: Row[], label: string, single: number[] = [0]) => {
       if (text === null || text === undefined || String(text).trim() === "") return;
       const t = String(text).trim();
       const R = rows.length;
@@ -481,20 +482,25 @@ Deno.serve(async (req) => {
         const lines = fit(one, size);
         if (lines.length <= R) return put(one, lines, size);
       }
-      // 2) ตัว 10 pt: แถวบน ๆ วาง 2 บรรทัด แถวที่เหลือ 1 บรรทัด → เต็มลงถึงแถวล่างสุด ทุกบรรทัดอยู่ในกรอบแถว
+      // 2) ตัว 10 pt: แถวล่าง ๆ วาง 2 บรรทัด แถวบน 1 บรรทัด → เต็มลงถึงแถวล่างสุด ทุกบรรทัดอยู่ในกรอบแถว
+      const canDouble = rows.map((_, k) => !single.includes(k));
+      const maxLines = R + canDouble.filter(Boolean).length;
       const slotsFor = (n: number): Slot[] => {
-        const dbl = Math.max(0, n - R);
-        return rows.flatMap((r, k) => k < dbl
+        // จำนวนแถวที่ต้องวาง 2 บรรทัด — เลือกจากแถวล่างขึ้นบน (แถวล่างสุดไม่เหลือคำเดียวโหว่ ๆ) ข้ามแถวที่ห้าม
+        let dbl = Math.max(0, n - R);
+        const isDbl = rows.map(() => false);
+        for (let k = R - 1; k >= 0 && dbl > 0; k--) if (canDouble[k]) { isDbl[k] = true; dbl--; }
+        return rows.flatMap((r, k) => isDbl[k]
           ? [{ x: r.x0, y: r.bottom + 14.0, w: r.x1 - r.x0 }, { x: r.x0, y: r.bottom + 3.8, w: r.x1 - r.x0 }]
           : [{ x: r.x0, y: r.bottom + 7.2, w: r.x1 - r.x0 }]);
       };
       let n = R + 1;
       for (let k = 0; k < 3; k++) {
         const len = fit(slotsFor(n), 10).length;
-        if (len === n || len > 2 * R) { n = len; break; }
+        if (len === n || len > maxLines) { n = len; break; }
         n = len;
       }
-      if (n <= 2 * R) {
+      if (n <= maxLines) {
         const slots = slotsFor(n);
         const lines = fit(slots, 10);
         if (lines.length <= slots.length) return put(slots, lines, 10);
@@ -509,15 +515,18 @@ Deno.serve(async (req) => {
     // ช่องปัญหาของผู้แจ้งมีเลข 1. 2. 3. พิมพ์ไว้ทุก 2 แถว → ถ้าผู้แจ้งพิมพ์มาเป็นข้อ ๆ (2–3 ข้อ)
     // วางข้อที่ k ตรงแถวเลข k (ใช้ได้ 2 แถว) และตัดเลขที่ผู้แจ้งพิมพ์ซ้ำออก · ไม่เข้าเงื่อนไข → ไหลต่อเนื่องตามปกติ
     const drawNumbered = (text: any, rows: Row[], label: string) => {
-      const paras = String(text ?? "").replace(/\r/g, "").split(/\n+/).map((x) => x.trim()).filter(Boolean)
-        .map((x) => x.replace(/^\(?\d{1,2}\s*[.)]\s*/, ""));
-      if (paras.length >= 2 && paras.length <= 3) {
+      const raw = String(text ?? "").replace(/\r/g, "").split(/\n+/).map((x) => x.trim()).filter(Boolean);
+      const NUM = /^\(?\d{1,2}\s*[.)]\s*/;
+      const paras = raw.map((x) => x.replace(NUM, ""));
+      // เฉพาะเมื่อผู้แจ้งพิมพ์เป็นข้อจริง ๆ (ทุกบรรทัดขึ้นต้นด้วยเลข) — ย่อหน้าธรรมดาไม่จับลงช่องเลขข้อ
+      if (paras.length >= 2 && paras.length <= 3 && raw.every((x) => NUM.test(x))) {
         for (const [size, perRow] of [[14, 1], [10, 2]] as const) {
           const placed: { t: string; x: number; y: number }[] = [];
           const ok = paras.every((para, k) => {
             const rr = rows.slice(k * 2, k * 2 + 2);
-            const slots = rr.flatMap((r) => perRow === 1
-              ? [{ x: r.x0, y: r.bottom + 5.5, w: r.x1 - r.x0 }]
+            // แถวที่มีเลขข้อ (แถวแรกของข้อ) วางบรรทัดเดียวเสมอ · แถวถัดไปวาง 2 บรรทัดได้
+            const slots = rr.flatMap((r, j) => perRow === 1 || j === 0
+              ? [{ x: r.x0, y: r.bottom + (perRow === 1 ? 5.5 : 7.2), w: r.x1 - r.x0 }]
               : [{ x: r.x0, y: r.bottom + 14.0, w: r.x1 - r.x0 }, { x: r.x0, y: r.bottom + 3.8, w: r.x1 - r.x0 }]);
             const lines = flowLines(para, fontBold, size, (i) => slots[Math.min(i, slots.length - 1)].w);
             if (lines.length > slots.length) return false;
@@ -530,7 +539,7 @@ Deno.serve(async (req) => {
           }
         }
       }
-      drawInRows(text, rows, label);
+      drawInRows(text, rows, label, [0, 2, 4]);
     };
 
     // ===============================================================
@@ -875,6 +884,7 @@ Deno.serve(async (req) => {
       data.action_detail,
       [569.5, 547.8, 526.1, 504.4].map((b) => ({ x0: 307, x1: 427, bottom: b })),
       "การให้บริการ หรือการแก้ไขปัญหา",
+      [],
     );
 
     drawInRows(
