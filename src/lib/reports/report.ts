@@ -4,7 +4,7 @@
  */
 import type { Priority, Survey, Ticket, TicketLog, TicketService, TicketStatus } from '@/types';
 import type { Snapshot } from '@/lib/services/repository';
-import { STATUS_META, STATUS_ORDER } from '@/lib/constants';
+import { CLOSE_RESULT_LABEL, STATUS_META, STATUS_ORDER } from '@/lib/constants';
 import { fmtDateTime, fmtEstimate } from '@/lib/utils/format';
 
 export type Period = 'all' | 'month' | 'year' | 'range';
@@ -126,7 +126,7 @@ export function serviceRows(r: ReportResult) {
     'รายละเอียดการตรวจสอบ': s.inspection_detail || '', 'รายละเอียดการดำเนินการ': s.action_detail || '', 'อะไหล่ที่ใช้': s.spare_parts_detail || '',
     'ค่าใช้จ่าย': s.repair_cost ?? '', 'ประมาณการต่ำสุด': s.cost_estimate_min ?? '', 'ประมาณการสูงสุด': s.cost_estimate_max ?? '', 'ชั่วโมงทำงาน': s.work_hours ?? '', 'วันที่เสร็จสิ้น': s.finish_date || '',
     'หมายเหตุเพิ่มเติม': s.additional_notes || '', 'ข้อเสนอแนะ': s.recommendations || '', 'สรุปผลปิดงาน': s.close_summary || '',
-    'ผลปิดงาน': s.close_result || '', 'อัปเดตล่าสุด': s.updated_at ? fmtDateTime(s.updated_at) : '',
+    'ผลปิดงาน': s.close_result ? CLOSE_RESULT_LABEL[s.close_result] ?? s.close_result : '', 'อัปเดตล่าสุด': s.updated_at ? fmtDateTime(s.updated_at) : '',
   }));
 }
 export function surveyRows(r: ReportResult) {

@@ -391,6 +391,7 @@ export function icoClose(t: Ticket, svc: TicketService | null, input: CloseInput
   if (input.repair_cost != null && (!Number.isFinite(input.repair_cost) || input.repair_cost < 0)) throw new WorkflowError('ค่าใช้จ่ายจริงไม่ถูกต้อง');
   const summary = clean(input.summary);
   if (!direct && !summary) throw new WorkflowError('กรุณากรอกสรุปผลการดำเนินงานก่อนปิด');
+  if (!direct && !input.result) throw new WorkflowError('กรุณาเลือกผลลัพธ์ก่อนปิดงาน');
   const today = ctx.now.toISOString().slice(0, 10);
   const finish = input.finish_date || today;
   const staff = clean(input.staff) || 'ICO';

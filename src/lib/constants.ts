@@ -75,11 +75,15 @@ export const PRIORITIES: { value: Priority; label: string; hint: string }[] = [
 ];
 
 export const CLOSE_RESULTS = [
-  { value: 'RESOLVED', label: '✅ แก้ไขสำเร็จ' },
-  { value: 'PARTIAL', label: '⚡ แก้ไขบางส่วน' },
-  { value: 'REPLACED', label: '🔄 เปลี่ยนอุปกรณ์' },
-  { value: 'OUTSOURCE', label: '🏭 ส่งซ่อมภายนอก' },
+  { value: 'RESOLVED', label: 'ซ่อม/แก้ไขแล้ว', hint: 'ของเดิมกลับมาใช้ได้ (รวมที่ส่งซ่อมข้างนอก)' },
+  { value: 'REPLACED', label: 'เปลี่ยนอุปกรณ์', hint: 'เปลี่ยนตัวใหม่หรือตัวสำรองให้' },
+  { value: 'SERVICE', label: 'ให้บริการตามที่ขอ', hint: 'เช่น ดูกล้อง สร้างอีเมล ลงโปรแกรม' },
+  { value: 'UNRESOLVED', label: 'แก้ไม่ได้', hint: 'ซ่อมไม่ได้หรือไม่คุ้มซ่อม และไม่ได้เปลี่ยนให้' },
 ] as const;
+/** ชื่อผลลัพธ์สำหรับแสดงผล — รวมค่าเดิมที่เลิกให้เลือกแล้ว (งานเก่า) · ต้องตรงกับ CLOSE ใน n8n "เตรียมข้อมูลอีเมล" */
+export const CLOSE_RESULT_LABEL: Record<string, string> = {
+  ...Object.fromEntries(CLOSE_RESULTS.map((r) => [r.value, r.label])), PARTIAL: 'แก้ไขบางส่วน', OUTSOURCE: 'ส่งซ่อมภายนอก',
+};
 
 /** สถานะตั๋ว — label/สีตามระบบเดิม (OPEN=ฟ้า, ICO=ม่วง, ITL=ส้ม, ITM=teal, DONE=เขียว, แดง=ปฏิเสธ/ยกเลิก) */
 export const STATUS_META: Record<

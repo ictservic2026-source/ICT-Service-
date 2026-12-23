@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { JobCategory, Priority, TicketService } from '@/types';
 import type { WorkInput } from '@/lib/workflow/machine';
-import { JOB_CATEGORIES, PRIORITIES } from '@/lib/constants';
+import { CLOSE_RESULT_LABEL, JOB_CATEGORIES, PRIORITIES } from '@/lib/constants';
 import { fmtBaht, fmtDate, fmtEstimate } from '@/lib/utils/format';
 import { Field, Input, Select, Textarea } from '@/components/ui/Field';
 import { KV } from '@/components/ui/Card';
@@ -200,6 +200,7 @@ export function WorkView({ svc }: { svc: TicketService | null }) {
       <KV k="วันที่เสร็จ" v={fmtDate(svc.finish_date)} />
       <KV k="ข้อเสนอแนะ" v={svc.recommendations} />
       <KV k="หมายเหตุ" v={svc.additional_notes} />
+      {svc.close_result && <KV k="ผลลัพธ์" v={CLOSE_RESULT_LABEL[svc.close_result] ?? svc.close_result} />}
       {svc.close_summary && <KV k="สรุปปิดงาน" v={svc.close_summary} />}
       {svc.attachment_urls && svc.attachment_urls.length > 0 && <div className="mt-3"><Attachments docs={svc.attachment_urls} /></div>}
     </div>

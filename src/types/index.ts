@@ -133,7 +133,7 @@ export interface TicketService {
   updated_at: string | null;
 }
 
-export type CloseResult = 'RESOLVED' | 'PARTIAL' | 'REPLACED' | 'OUTSOURCE';
+export type CloseResult = 'RESOLVED' | 'REPLACED' | 'SERVICE' | 'UNRESOLVED' | 'PARTIAL' | 'OUTSOURCE';
 
 export interface TicketLog {
   id: number;

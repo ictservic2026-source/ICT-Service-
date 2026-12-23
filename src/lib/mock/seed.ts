@@ -150,7 +150,7 @@ function buildOne(db: MockDB, spec: Spec, idx: number, now: Date, r: () => numbe
         const direct = svc?.work_owner === 'ITL';
         applyTransition(db, no, W.icoClose(t, svc, {
           staff: ico.display_name, summary: direct ? '' : `${action} — ใช้งานได้ปกติ`,
-          result: ['RESOLVED', 'RESOLVED', 'RESOLVED', 'PARTIAL', 'REPLACED'][Math.floor(r() * 5)] as CloseResult,
+          result: ['RESOLVED', 'RESOLVED', 'RESOLVED', 'SERVICE', 'REPLACED'][Math.floor(r() * 5)] as CloseResult,
           finish_date: at.toISOString().slice(0, 10),
         }, ctx), at);
         break;

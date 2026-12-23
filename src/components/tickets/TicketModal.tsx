@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeftRight, Check, ChevronDown, CircleAlert, Copy, CornerUpLeft, Link2, Save, Send, Undo2, XCircle } from 'lucide-react';
 import type { CloseResult, CommentRead, Role, Ticket, TicketLog } from '@/types';
-import { CLOSE_RESULTS, ROLE_LABEL } from '@/lib/constants';
+import { CLOSE_RESULTS, CLOSE_RESULT_LABEL, ROLE_LABEL } from '@/lib/constants';
 import { fmtBaht, fmtDate, fmtDateTime, fmtEstimate, toArray } from '@/lib/utils/format';
 import * as W from '@/lib/workflow/machine';
 import type { ActionResult } from '@/lib/services/ticketActions';
@@ -19,7 +19,7 @@ import { Tabs } from '@/components/ui/Tabs';
 import { StatusBadge, UrgentBadge, Badge } from '@/components/ui/Badge';
 import { Stepper, endLogOf } from '@/components/ui/Stepper';
 import { KV, Section } from '@/components/ui/Card';
-import { Field, Input, Select, Textarea } from '@/components/ui/Field';
+import { Field, Input, Textarea } from '@/components/ui/Field';
 import { PageLoading } from '@/components/ui/Spinner';
 import { AddFiles } from './AddFiles';
 import { Attachments } from './Attachments';
@@ -70,7 +70,7 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
 
   // ฟอร์มงานเริ่มต้นจากข้อมูลที่บันทึกไว้ — โหลดใหม่เฉพาะเมื่อเปลี่ยนตั๋ว/มี service เปลี่ยน
   const svcStamp = svc?.updated_at ?? '';
-  useEffect(() => { setForm(workStateFrom(svc, me, ticket?.asset_id, ticket?.job_category)); setFormErr({}); setDecision(''); setClose((c) => ({ ...c, cost: svc?.repair_cost != null && Number(svc.repair_cost) > 0 ? String(svc.repair_cost) : '' })); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [ticketNo, svcStamp, me]);
+  useEffect(() => { setForm(workStateFrom(svc, me, ticket?.asset_id, ticket?.job_category)); setFormErr({}); setDecision(''); setClose((c) => ({ ...c, summary: c.summary || svc?.close_summary || svc?.action_detail || '', cost: svc?.repair_cost != null && Number(svc.repair_cost) > 0 ? String(svc.repair_cost) : '' })); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [ticketNo, svcStamp, me]);
   useEffect(() => { setOpenFU(null); setTab(initialTab ?? (inline ? 'work' : 'req')); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [ticketNo]);
 
   // read receipts: โหลดและทำเครื่องหมาย "อ่านแล้ว" เมื่อเปิดแท็บประวัติ
@@ -207,6 +207,7 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
   };
   const icoClose = async () => {
     if (!A.isDirectItl && !close.summary.trim()) { toast.error('กรุณากรอกสรุปผลการดำเนินงานก่อนปิด'); setTab('work'); return; }
+    if (!A.isDirectItl && !close.result) { toast.error('กรุณาเลือกผลลัพธ์ก่อนปิดงาน'); setTab('work'); return; }
     const costTxt = close.cost.trim();
     if (costTxt && (!Number.isFinite(Number(costTxt)) || Number(costTxt) < 0)) { toast.error('ค่าใช้จ่ายจริงไม่ถูกต้อง'); setTab('work'); return; }
     const noActual = estimate && !(Number(costTxt) > 0) && !W.hasActualCost(svc);
@@ -378,8 +379,15 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
                 <div className="rounded-xl border border-ok/40 bg-[var(--ok-bg)] p-4">
                   <h4 className="mb-3 text-sm font-semibold text-ok">สรุปปิดงาน</h4>
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label="สรุปผลการดำเนินงาน" required className="sm:col-span-2"><Textarea data-testid="close-summary" rows={3} value={close.summary} onChange={(e) => setClose({ ...close, summary: e.target.value })} /></Field>
-                    <Field label="ผลลัพธ์"><Select data-testid="close-result" value={close.result} onChange={(e) => setClose({ ...close, result: e.target.value as CloseResult | '' })}><option value="">— เลือก —</option>{CLOSE_RESULTS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</Select></Field>
+                    <Field label="ผลลัพธ์" required className="sm:col-span-2" hint={CLOSE_RESULTS.find((r) => r.value === close.result)?.hint ?? 'เลือก 1 ข้อ · แสดงในอีเมลปิดงานที่ส่งถึงผู้แจ้ง'}>
+                      <div role="radiogroup" aria-label="ผลลัพธ์" className="flex flex-wrap gap-2" data-testid="close-result">
+                        {CLOSE_RESULTS.map((r) => (
+                          <button key={r.value} type="button" role="radio" aria-checked={close.result === r.value} title={r.hint} onClick={() => setClose({ ...close, result: r.value })}
+                            className={`rounded-xl border px-3.5 py-2 text-sm font-medium transition ${close.result === r.value ? 'border-brand bg-brand text-on-brand' : 'border-line-strong bg-surface text-ink hover:bg-surface-3'}`}>{r.label}</button>
+                        ))}
+                      </div>
+                    </Field>
+                    <Field label="สรุปผลการดำเนินงาน" required hint="ดึงจากช่อง &quot;การให้บริการ&quot; มาให้ แก้ได้" className="sm:col-span-2"><Textarea data-testid="close-summary" rows={3} value={close.summary} onChange={(e) => setClose({ ...close, summary: e.target.value })} /></Field>
                     <Field label="วันที่เสร็จ"><Input type="date" value={close.finish} onChange={(e) => setClose({ ...close, finish: e.target.value })} /></Field>
                     <Field label="ค่าใช้จ่ายจริง (บาท)" htmlFor="close-cost" hint={estimate ? `ประมาณการไว้ ${fmtEstimate(estimate.min, estimate.max)} · ไม่มีค่าใช้จ่ายให้เว้นว่าง` : 'ไม่มีค่าใช้จ่ายให้เว้นว่าง'}>
                       <Input id="close-cost" data-testid="close-cost" type="number" min={0} step="0.01" inputMode="decimal" value={close.cost} onChange={(e) => setClose({ ...close, cost: e.target.value })} />
@@ -430,7 +438,7 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
                   )}
                 </div>
               )}
-              {ticket.status === 'DONE' && svc?.close_summary && <div className="rounded-xl border border-line p-4 lg:col-span-2"><h4 className="mb-1 text-sm font-semibold">สรุปปิดงาน ({fmtDate(ticket.closed_at)})</h4><p className="text-sm whitespace-pre-wrap">{svc.close_summary}</p></div>}
+              {ticket.status === 'DONE' && svc?.close_summary && <div className="rounded-xl border border-line p-4 lg:col-span-2"><h4 className="mb-1 text-sm font-semibold">สรุปปิดงาน ({fmtDate(ticket.closed_at)})</h4>{svc.close_result && <p className="mb-1 text-sm">ผลลัพธ์: <b>{CLOSE_RESULT_LABEL[svc.close_result] ?? svc.close_result}</b></p>}<p className="text-sm whitespace-pre-wrap">{svc.close_summary}</p></div>}
             </div>
           )}
 
