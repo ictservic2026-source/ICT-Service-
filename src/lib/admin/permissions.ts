@@ -47,6 +47,8 @@ export const WORK_PERMS: PermGroup = {
       cells: { ICO: 'ยกเว้นงาน Direct ITL', ITL: true, ITM: true, ADMIN: A } },
     { label: 'คอมเมนต์ · บันทึกภายใน · แท็กบทบาท', page: '/ico',
       cells: { ICO: true, ITL: true, ITM: true, ADMIN: A } },
+    { label: 'แนบเอกสารเพิ่ม (แม้ส่งอนุมัติแล้ว)', hint: 'งานที่บันทึกแล้วและยังไม่ปิด · เพิ่มได้อย่างเดียว', page: '/ico',
+      cells: { ICO: true, ITL: true, ITM: false, ADMIN: A } },
     { label: 'ลายเซ็นในใบงาน PDF', hint: 'ลงตอนบันทึก/อนุมัติขั้นของตัวเอง', page: '/ico',
       cells: { ICO: true, ITL: true, ITM: true, ADMIN: A } },
     { label: 'เห็นค่าใช้จ่ายในรายการงาน + ตัวกรองค่าใช้จ่าย', page: '/ico',
@@ -73,6 +75,6 @@ export const NOTIFY_PERMS: PermGroup = {
     { label: 'มีงานรออนุมัติขั้นสุดท้าย', cells: { ICO: false, ITL: false, ITM: true, ADMIN: false } },
     { label: 'IT Manager อนุมัติแล้ว กรุณาปิดงาน', cells: { ICO: true, ITL: false, ITM: false, ADMIN: false } },
     { label: 'งานถูกยกเลิก (บอกใครยกเลิก + เหตุผล)', cells: { ICO: 'ถ้าไม่ได้กดเอง', ITL: true, ITM: 'ถ้าไม่ได้กดเอง', ADMIN: false } },
-    { label: 'ผู้แจ้งส่งแบบประเมินแล้ว', cells: { ICO: true, ITL: true, ITM: true, ADMIN: false } },
+    { label: 'ผู้แจ้งส่งแบบประเมินแล้ว', cells: { ICO: true, ITL: true, ITM: false, ADMIN: false } },
   ],
 };

@@ -4,6 +4,7 @@
  */
 import { MockRepository } from '../src/lib/services/mockRepository';
 import { TicketActions } from '../src/lib/services/ticketActions';
+import * as W from '../src/lib/workflow/machine';
 import { MockAutomation } from '../src/lib/automation/mockAutomation';
 import { handleEvent, handleIntent, normTicketNo, type BotStore, type Pending, type StaffUser, type LineEvent } from '../src/lib/bot/core';
 
@@ -289,6 +290,22 @@ async function main() {
       const lg = (await repo.snapshot()).logs.filter((l) => l.ticket_no === tk.ticket_no && l.status === 'CANCELLED').pop();
       ok((await repo.getTicket(tk.ticket_no))?.status === 'CANCELLED' && lg?.action_by === 'สุรชัย' && lg?.comment === 'ผู้ใช้ไม่ต้องการแล้ว', 'ICO ยกเลิก → บันทึกชื่อ ICO และเหตุผล');
     } else fails.push('ไม่มีงาน ICO_WORK ให้ทดสอบยกเลิก');
+  }
+
+  // แนบเอกสารเพิ่มหลังส่งอนุมัติแล้ว
+  {
+    const s0 = await repo.snapshot();
+    const w = s0.tickets.find((t) => t.status === 'ITM_WAIT' && s0.services.some((s) => s.ticket_no === t.ticket_no));
+    const dn = s0.tickets.find((t) => t.status === 'DONE' && s0.services.some((s) => s.ticket_no === t.ticket_no));
+    if (w && dn) {
+      const sv = s0.services.find((s) => s.ticket_no === w.ticket_no)!;
+      const old = [...(sv.attachment_urls ?? []), 'https://x/old.pdf'];
+      const tr = W.addFiles(w, { ...sv, attachment_urls: old }, [{ name: 'ใบเสนอราคา.pdf', url: 'https://x/new.pdf' }], 'ฉบับใหม่', 'ICO', 'สุรชัย');
+      ok(tr.servicePatch?.attachment_urls?.join() === [...old, 'https://x/new.pdf'].join() && Object.keys(tr.servicePatch).length === 1, 'แนบเพิ่มตอนรอ IT MGR → ต่อท้ายไฟล์เดิม ไม่แตะข้อมูลอื่น');
+      ok(!tr.ticketPatch && tr.logs[0].action_by === 'สุรชัย' && !!tr.logs[0].comment?.includes('ใบเสนอราคา.pdf') && !!tr.logs[0].comment?.includes('ฉบับใหม่'), 'แนบเพิ่ม → สถานะไม่เปลี่ยน และบันทึกชื่อผู้แนบ+ชื่อไฟล์');
+      let threw = false; try { W.addFiles(dn, sv, [{ name: 'a.pdf', url: 'u' }], '', 'ICO', 'x'); } catch { threw = true; }
+      ok(threw, 'งานปิดแล้ว → แนบเพิ่มไม่ได้');
+    } else fails.push('ไม่มีงาน ITM_WAIT/DONE ให้ทดสอบแนบเอกสาร');
   }
 
   // intent แปลกๆ ไม่พัง

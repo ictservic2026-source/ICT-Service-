@@ -308,6 +308,31 @@ select t.ok((public.get_public_ticket('approve', :'cat_tok') is null)
             or (public.get_public_ticket('track', :'cat_tok') -> 'ticket' ->> 'job_category') = 'Hardware', '008: public track sees job_category');
 reset role;
 
+-- ───── 014: ICO ยกเลิก · ITL รับงานแทน · ITL ปิดงาน Direct ITL
+insert into public.tickets (ticket_no, requester_name, department, location, issue_detail, requester_email, manager_email, status)
+  select 'Q-' || i, 'r', 'd', 'l', 'i', 'r@x.co', 'm@x.co', s
+    from unnest(array['OPEN','MGR_WAIT','ICO_WORK','ICO_FINAL','ITL_WAIT','ITM_WAIT','OPEN','ICO_WORK','ICO_FINAL','ICO_FINAL','ITM_WAIT','OPEN']) with ordinality u(s, i);
+insert into public.ticket_services (ticket_no, work_owner, staff_name) values ('Q-8', 'ICO', 'x'), ('Q-9', 'ITL', 'x'), ('Q-10', 'ICO', 'x'), ('Q-11', 'ITL', 'x');
+set role authenticated;
+select t.as_user(:'ICO');
+update public.tickets set status = 'CANCELLED' where ticket_no in ('Q-1', 'Q-2', 'Q-3', 'Q-4');
+select t.ok((select count(*) from public.tickets where ticket_no in ('Q-1','Q-2','Q-3','Q-4') and status = 'CANCELLED') = 4, '014: ICO cancels from 4 statuses');
+select t.err($$update public.tickets set status = 'CANCELLED' where ticket_no = 'Q-5'$$, 'ไม่อนุญาต', '014: nobody cancels from ITL_WAIT');
+select t.err($$update public.tickets set status = 'CANCELLED', itm_comment = 'x' where ticket_no = 'Q-6'$$, 'IT Manager|ITM', '014: ICO cannot cancel at ITM_WAIT');
+select t.as_user(:'ITL');
+select t.err($$update public.tickets set status = 'CANCELLED' where ticket_no = 'Q-7'$$, 'ICO', '014: ITL cannot cancel');
+select t.err($$update public.tickets set status = 'ITL_WAIT', ico_submitted_at = now(), ico_name = 'fake' where ticket_no = 'Q-7'$$, 'ICO', '014: take-over cannot forge ico_name');
+update public.tickets set status = 'ITL_WAIT', ico_submitted_at = now() where ticket_no = 'Q-7';
+select t.ok((select status from public.tickets where ticket_no = 'Q-7') = 'ITL_WAIT', '014: ITL takes over untouched job');
+select t.err($$update public.tickets set status = 'ITL_WAIT', ico_submitted_at = now() where ticket_no = 'Q-8'$$, 'ICO', '014: ITL cannot take over job ICO started');
+update public.tickets set status = 'DONE', closed_at = now() where ticket_no = 'Q-9';
+select t.ok((select status from public.tickets where ticket_no = 'Q-9') = 'DONE', '014: ITL closes Direct ITL job');
+select t.err($$update public.tickets set status = 'DONE' where ticket_no = 'Q-10'$$, 'ICO', '014: ITL cannot close ICO job');
+select t.err($$update public.tickets set status = 'DONE' where ticket_no = 'Q-11'$$, 'ไม่อนุญาต', '014: ITL cannot close before ITM approves');
+select t.as_user(:'ITM');
+select t.err($$update public.tickets set status = 'ITL_WAIT' where ticket_no = 'Q-12'$$, 'ICO', '014: ITM cannot take over');
+reset role;
+
 -- ───── สรุป
 \set QUIET off
 select count(*) filter (where ok) as passed, count(*) filter (where not ok) as failed from t.results;

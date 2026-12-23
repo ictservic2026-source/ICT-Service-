@@ -24,6 +24,8 @@ run "$here/../migrations/007_work_status_pr.sql"
 run "$here/../migrations/007_work_status_pr.sql"             # รันซ้ำได้
 run "$here/../migrations/008_request_category.sql"
 run "$here/../migrations/008_request_category.sql"           # รันซ้ำได้
+run "$here/../migrations/014_ico_cancel_itl_takeover.sql"
+run "$here/../migrations/014_ico_cancel_itl_takeover.sql"    # รันซ้ำได้
 out="$(psql -X -v ON_ERROR_STOP=1 -d "$db" -f "$here/02_tests.sql" 2>&1)"
 echo "$out" | grep -E "WARNING|ERROR" || true
 echo "$out" | sed -n '/passed | failed/,/^(/p'

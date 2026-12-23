@@ -434,6 +434,25 @@ export function addComment(
   };
 }
 
+/* ═══════════════ 9.1) แนบเอกสารเพิ่ม (งานที่บันทึกแล้วและยังไม่จบ ทุกขั้น) ═══════════════ */
+export const canAddFiles = (t: Ticket, svc: TicketService | null) => !!svc && !['DONE', 'CANCELLED', 'REJECTED'].includes(t.status);
+export function addFiles(
+  t: Ticket, svc: TicketService | null, files: { name: string; url: string }[], note: string | undefined, role: 'ICO' | 'ITL', by: string,
+): Transition {
+  if (!svc) throw new WorkflowError('งานนี้ยังไม่ได้บันทึก — แนบไฟล์ในฟอร์มบันทึกงานได้เลย');
+  if (!canAddFiles(t, svc)) throw new WorkflowError('งานนี้จบแล้ว แนบเอกสารเพิ่มไม่ได้');
+  if (!files.length) throw new WorkflowError('กรุณาเลือกไฟล์ก่อน');
+  const cm = clean(note);
+  return {
+    // ไม่แตะ updated_at: ฟอร์มงานรีเซ็ตตามค่านี้ ถ้าเปลี่ยน คนที่กำลังพิมพ์งานเดียวกันอยู่จะเสียข้อความ
+    servicePatch: { attachment_urls: [...(svc.attachment_urls || []), ...files.map((f) => f.url)] },
+    logs: [{
+      ticket_no: t.ticket_no, step_name: STEP_BY_ROLE[role], status: 'INTERNAL_NOTE', action_by: clean(by) || role,
+      comment: `📎 แนบเอกสารเพิ่ม ${files.length} ไฟล์: ${files.map((f) => f.name).join(', ')}${cm ? ` — ${cm}` : ''}`,
+    }],
+  };
+}
+
 /* ═══════════════ 10) อัปเดตสถานะงานย่อย (ws-bar.js → wsQuickUpdate) ═══════════════ */
 export function updateWorkStatus(
   t: Ticket, svc: TicketService | null, code: string, text: string | undefined, role: Role, by: string,

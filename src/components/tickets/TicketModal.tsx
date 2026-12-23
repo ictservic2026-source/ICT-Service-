@@ -21,6 +21,7 @@ import { Stepper, endLogOf } from '@/components/ui/Stepper';
 import { KV, Section } from '@/components/ui/Card';
 import { Field, Input, Select, Textarea } from '@/components/ui/Field';
 import { PageLoading } from '@/components/ui/Spinner';
+import { AddFiles } from './AddFiles';
 import { Attachments } from './Attachments';
 import { LogThread, type SendInput } from './LogThread';
 import { readReceipts, unreadNotifications } from '@/lib/notifications';
@@ -392,6 +393,9 @@ export function TicketModal({ ticketNo, portal, onClose, initialTab, inline }: {
                 : (portal === 'ICO' && !A.icoCanWork && ticket.status === 'OPEN')
                   ? <p className="py-6 text-center text-sm text-mute">รอหัวหน้างานอนุมัติก่อนจึงจะบันทึกงานได้</p>
                   : <WorkView svc={svc} />}
+              {(portal === 'ICO' || portal === 'ITL') && !formEditable && W.canAddFiles(ticket, svc) && (
+                <AddFiles key={ticketNo} busy={busy} onSubmit={(files, note) => run(() => services.actions.addFiles(ticket.ticket_no, portal, me, files, note), `แนบเอกสารเพิ่ม ${files.length} ไฟล์แล้ว`, false)} />
+              )}
             </div>
           )}
 

@@ -159,6 +159,13 @@ export class TicketActions {
   async comment(no: string, role: Role, by: string, text: string, internal: boolean, mention: Role | '' | null): Promise<ActionResult> {
     return this.run(no, (t) => W.addComment(t, role, by, text, internal, mention));
   }
+  async addFiles(no: string, role: 'ICO' | 'ITL', by: string, files: File[], note?: string): Promise<ActionResult> {
+    // ตรวจก่อนอัปโหลด จะได้ไม่มีไฟล์ค้างใน Storage ถ้างานจบไปแล้ว
+    const { ticket, svc } = await this.load(no);
+    W.addFiles(ticket, svc, files.map((f) => ({ name: f.name, url: '' })), note, role, by);
+    const urls = await this.uploadAll(files, `${role === 'ITL' ? 'itl-services' : 'services'}/${no}`);
+    return this.run(no, (t, s) => W.addFiles(t, s, urls.map((url, i) => ({ name: files[i].name, url })), note, role, by));
+  }
   async setWorkStatus(no: string, code: string, text: string | undefined, role: Role, by: string, mention: Role | '' | null): Promise<ActionResult> {
     return this.run(no, (t, svc) => W.updateWorkStatus(t, svc, code, text, role, by, mention, this.wsMaster, this.ctx()));
   }
