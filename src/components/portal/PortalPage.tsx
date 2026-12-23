@@ -25,7 +25,14 @@ export interface StatCard {
   next?: string;
   /** นับเป็น "งานที่ต้องทำ" ในแถบสรุปวันนี้ */
   todo?: boolean;
+  /** งานในกล่องนี้ที่ยังรอของ/PR ไม่นับเป็น "ต้องทำ" (ยังทำต่อไม่ได้) แต่ยังนับใน "ด่วน" และ "เลยวันที่ต้องการ" */
+  holdWhenWaiting?: boolean;
 }
+
+/** ตัวเลขบนแถบสรุปวันนี้ — กดแล้วรายการด้านล่างแสดงงานชุดเดียวกับที่นับ */
+const TODAY_LABEL = { '@todo': 'ต้องทำ', '@urgent': 'ด่วน', '@late': 'เลยวันที่ต้องการ' } as const;
+type TodayKey = keyof typeof TODAY_LABEL;
+const isTodayKey = (k: string): k is TodayKey => k in TODAY_LABEL;
 
 /** จอกว้างพอวางรายการคู่กับแผงใบงานไหม (≥1280px) */
 function useWide() {
@@ -89,11 +96,26 @@ export function PortalPage({ role, title, subtitle, listStatuses, includeBounced
   }, [rows]);
   const inMonth = useMemo(() => rows.filter((r) => !month || monthOf(r.t.request_date) === month), [rows, month]);
   const counts = useMemo(() => Object.fromEntries(cards.map((c) => [c.key, inMonth.filter((r) => c.test(r.t, r)).length])), [cards, inMonth]);
+
+  // แถบสรุปวันนี้: งานในกล่อง todo ของบทบาทนี้ — ตัวเลขและรายการที่กดดูมาจากชุดเดียวกันเสมอ
+  const today = useMemo(() => {
+    const mine = rows.map((r) => ({ r, boxes: cards.filter((c) => c.todo && c.test(r.t, r)) })).filter((x) => x.boxes.length);
+    const held = (x: (typeof mine)[number]) => !!(x.r as Row & { waiting?: boolean }).waiting && x.boxes.every((c) => c.holdWhenWaiting);
+    const nos = (xs: typeof mine) => new Set(xs.map((x) => x.r.t.ticket_no));
+    return {
+      '@todo': nos(mine.filter((x) => !held(x))),
+      '@urgent': nos(mine.filter((x) => x.r.t.priority === 'URGENT')),
+      '@late': nos(mine.filter((x) => dueOf(x.r.t.required_date, x.r.t.status).tone === 'late')),
+      held: mine.filter(held).length,
+    };
+  }, [rows, cards]);
+
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
     const c = cards.find((x) => x.key === card);
     return inMonth.filter((r) => {
       if (c && !c.test(r.t, r)) return false;
+      if (isTodayKey(card) && !today[card].has(r.t.ticket_no)) return false;
       if (status && r.t.status !== status) return false;
       if (cat && r.t.job_category !== cat) return false;
       if (costF === 'paid' && !(Number(r.cost) > 0)) return false;
@@ -102,19 +124,8 @@ export function PortalPage({ role, title, subtitle, listStatuses, includeBounced
       if (s && !`${r.t.ticket_no} ${r.t.requester_name} ${r.t.department} ${r.t.issue_detail} ${r.t.asset_id ?? ''}`.toLowerCase().includes(s)) return false;
       return true;
     });
-  }, [inMonth, q, status, cat, costF, card, cards]);
+  }, [inMonth, q, status, cat, costF, card, cards, today]);
   const costSum = useMemo(() => filtered.reduce((a, r) => a + (Number(r.cost) || 0), 0), [filtered]);
-
-  // แถบสรุปวันนี้: นับจากกล่องที่เป็น "งานที่ต้องทำ" (todo) ของบทบาทนี้
-  const today = useMemo(() => {
-    const todoCards = cards.filter((c) => c.todo);
-    const mine = rows.filter((r) => todoCards.some((c) => c.test(r.t, r)));
-    return {
-      todo: mine.length,
-      urgent: mine.filter((r) => r.t.priority === 'URGENT').length,
-      late: mine.filter((r) => dueOf(r.t.required_date, r.t.status).tone === 'late').length,
-    };
-  }, [rows, cards]);
 
   // แผงใบงานเปิดเมื่อกดแถวเท่านั้น — เปลี่ยนกล่อง/ตัวกรองจนงานที่เปิดอยู่ไม่อยู่ในรายการแล้ว ให้ปิดแผง
   useEffect(() => {
@@ -129,6 +140,9 @@ export function PortalPage({ role, title, subtitle, listStatuses, includeBounced
   const nextOf = (r: Row) => cards.find((c) => c.next && c.test(r.t, r))?.next ?? '';
   const greet = (() => { const h = new Date().getHours(); return h < 12 ? 'สวัสดีตอนเช้า' : h < 17 ? 'สวัสดีตอนบ่าย' : 'สวัสดีตอนเย็น'; })();
   const anyFilter = !!(q || status || cat || month || costF);
+  const clearFilters = () => { setQ(''); setStatus(''); setCat(''); setMonth(''); setCostF(''); };
+  // กดตัวเลขบนแถบสรุป: ล้างตัวกรองก่อน เพื่อให้จำนวนในรายการเท่ากับตัวเลขที่กด · กดซ้ำ = กลับกล่องแรก
+  const pickToday = (k: TodayKey) => { clearFilters(); setCard(card === k ? cards[0]?.key ?? '' : k); };
 
   return (
     <StaffShell roles={roles} title={title} subtitle={subtitle} wide
@@ -147,16 +161,13 @@ export function PortalPage({ role, title, subtitle, listStatuses, includeBounced
         <div className="space-y-4">
           {/* ───── สรุปวันนี้ ───── */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-sub">{greet} {user?.display_name ? `คุณ${user.display_name}` : ''} · {today.todo ? `มีงานที่ต้องทำ ${today.todo} งาน` : 'ไม่มีงานค้างที่ต้องทำ'}</p>
+            <p className="text-sm text-sub">{greet} {user?.display_name ? `คุณ${user.display_name}` : ''} · {today['@todo'].size ? `มีงานที่ต้องทำ ${today['@todo'].size} งาน` : 'ไม่มีงานค้างที่ต้องทำ'}{today.held ? ` · รอของ / PR อีก ${today.held} งาน` : ''}</p>
             <div className="flex flex-wrap gap-2" data-testid="today-strip">
-              {[
-                { label: cards.find((c) => c.todo)?.label ?? 'ต้องทำ', n: today.todo, dot: 'bg-brand' },
-                { label: 'ด่วน', n: today.urgent, dot: 'bg-err' },
-                { label: 'เลยวันที่ต้องการ', n: today.late, dot: 'bg-warn' },
-              ].map((x) => (
-                <span key={x.label} className="inline-flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-1.5 text-[13px] text-sub">
-                  <span aria-hidden className={clsx('size-2 rounded-full', x.dot)} />{x.label}<b className="num text-base text-ink">{x.n}</b>
-                </span>
+              {([['@todo', 'bg-brand'], ['@urgent', 'bg-err'], ['@late', 'bg-warn']] as const).map(([k, dot]) => (
+                <button key={k} type="button" aria-pressed={card === k} onClick={() => pickToday(k)} data-testid={`today-${k.slice(1)}`} title={`ดูรายการ: ${TODAY_LABEL[k]}`}
+                  className={clsx('inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-[13px] text-sub transition', card === k ? 'border-brand bg-brand-pale' : 'border-line bg-surface hover:bg-surface-3')}>
+                  <span aria-hidden className={clsx('size-2 rounded-full', dot)} />{TODAY_LABEL[k]}<b className="num text-base text-ink">{today[k].size}</b>
+                </button>
               ))}
             </div>
           </div>
@@ -201,7 +212,7 @@ export function PortalPage({ role, title, subtitle, listStatuses, includeBounced
                 <option value="">ทุกสถานะ</option>
                 {STATUS_ORDER.filter((s) => listStatuses.includes(s)).map((s) => <option key={s} value={s}>{STATUS_META[s].label}</option>)}
               </Select>
-              {anyFilter && <Button variant="ghost" size="sm" onClick={() => { setQ(''); setStatus(''); setCat(''); setMonth(''); setCostF(''); }}>ล้าง</Button>}
+              {anyFilter && <Button variant="ghost" size="sm" onClick={clearFilters}>ล้าง</Button>}
             </div>
           </div>
 
@@ -209,7 +220,7 @@ export function PortalPage({ role, title, subtitle, listStatuses, includeBounced
           <div className={clsx('grid items-start gap-4', panelOpen && 'grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]')}>
             <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card" aria-label="รายการงาน">
               <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
-                <h2 className="text-[15px] font-semibold">{cards.find((c) => c.key === card)?.label ?? 'ทั้งหมด'}</h2>
+                <h2 className="text-[15px] font-semibold">{isTodayKey(card) ? TODAY_LABEL[card] : cards.find((c) => c.key === card)?.label ?? 'ทั้งหมด'}</h2>
                 <span className="text-xs text-mute">{filtered.length} งาน{costSum > 0 ? ` · ค่าใช้จ่ายรวม ${costSum.toLocaleString('th-TH', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} บาท` : ''} · กดงานเพื่อเปิดใบงาน</span>
               </div>
               <WorkList rows={filtered} master={snapshot.workStatus} selected={panelOpen ? openNo : null} onOpen={pick} nextLabel={nextOf} showCost={showCost} onSurvey={setSvNo} />
